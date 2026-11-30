@@ -70,7 +70,10 @@ test('UserGate NGFW: правила с учётом платформы', () => {
   assert.equal(U('Admin@ngfw1> show traffic connections dest-ip 10.0.0.5'), 'info');
   assert.equal(U('[ network interface ] Admin@ngfw1# show'), 'info');
   assert.equal(U('ping hostname 8.8.8.8 count 4'), 'info');
-  assert.equal(U('execute ping hostname 8.8.8.8 count 4'), 'info');
+  assert.equal(U('ping host 8.8.8.8 count 4'), 'info');
+  assert.equal(U('execute ping host 8.8.8.8 count 4'), 'info');
+  assert.equal(U('show monitoring cpu'), 'info');
+  assert.equal(U('check-geoip ip 8.8.8.8'), 'info');
   assert.equal(U('netcheck address https://example.com'), 'info');
   assert.equal(U('configure'), 'info');
   assert.equal(U('edit network interface'), 'info');
@@ -86,9 +89,18 @@ test('UserGate NGFW: правила с учётом платформы', () => {
   assert.equal(U('delete network-policy firewall 5'), 'danger');
   assert.equal(U('execute firewall force-changes'), 'danger');
   assert.equal(U('reboot'), 'danger');
+  assert.equal(U('clear vpn-sessions remote-access'), 'danger');
+  assert.equal(U('block-vpn-user users [ ivanov ]'), 'danger');
+  assert.equal(U('execute termination admin-sessions ( ip 192.168.1.50 )'), 'danger');
+  assert.equal(U('create settings device-mgmt ha-clusters name C1 nodes [ n1 n2 ]'), 'danger');
+  assert.equal(U('create settings administrators administrators ldap-user login d\\u1'), 'danger');
+  assert.equal(U('execute install master login Admin password x language ru'), 'danger');
+  assert.equal(U('clear blocked-vpn-users users [ ivanov ]'), 'change');
   // критичные
   assert.equal(U('shutdown'), 'critical');
   assert.equal(U('delete network-policy firewall all'), 'critical');
+  assert.equal(U('execute factory-reset'), 'critical');
+  assert.equal(U('execute update software-updates'), 'critical');
   // многострочное правило UPL оценивается целиком
   assert.equal(U('create network-policy firewall 1 upl-rule PASS \\\n...src.zone = Trusted \\\n...service = HTTPS \\\n...enabled(true)'), 'danger');
   // для других платформ поведение прежнее: «shutdown» — отключение интерфейса

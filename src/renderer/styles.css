@@ -3015,3 +3015,101 @@ button.list-item {
 .pm-search {
   min-width: 120px;
 }
+
+/* ---------- SFTP: зона перетаскивания и строка состояния переноса ---------- */
+.sftp-drop {
+  position: relative;
+  max-height: 46vh;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+.sftp-drop-active {
+  border: 2px dashed var(--accent);
+  background: var(--accent-soft);
+}
+.sftp-drop-hint {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 14px;
+  font-weight: 600;
+  color: var(--accent);
+  background: var(--accent-soft);
+  backdrop-filter: blur(2px);
+}
+.xfer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+.xfer {
+  --xfer-tone: var(--accent);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--xfer-tone);
+  border-radius: 6px;
+  padding: 8px 10px;
+}
+.xfer-ok { --xfer-tone: var(--ok); }
+.xfer-warn { --xfer-tone: var(--warn); }
+.xfer-danger { --xfer-tone: var(--danger); }
+.xfer-title {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 40%;
+}
+.xfer-target {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.xfer-status {
+  font-weight: 600;
+  color: var(--xfer-tone);
+  white-space: nowrap;
+}
+.xfer-track {
+  height: 8px;
+  margin: 6px 0 4px;
+  border-radius: 4px;
+  background: var(--border);
+  overflow: hidden;
+}
+.xfer-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--xfer-tone);
+  transition: width 0.2s linear;
+}
+.xfer-indeterminate {
+  animation: xfer-slide 1.2s ease-in-out infinite;
+}
+@keyframes xfer-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(340%); }
+}
+.xfer-stats { color: var(--text-dim); }
+.xfer-stats b { color: var(--text); }
+.xfer-current {
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+.xfer-bad { color: var(--danger); }
+.xfer-errors {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  max-height: 120px;
+  overflow-y: auto;
+}

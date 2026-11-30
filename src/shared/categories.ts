@@ -45,6 +45,10 @@ export const SWITCH_CATEGORIES: CategoryInfo[] = [
   ['dns', 'DNS'],
   ['cluster', 'Кластер и отказоустойчивость'],
   ['snmp', 'SNMP и мониторинг'],
+  ['dhcp', 'DHCP'],
+  ['vpn', 'VPN'],
+  ['libraries', 'Библиотеки: списки адресов, сайтов, сервисы'],
+  ['portal', 'Веб-портал и публикация серверов'],
   ['other', 'Прочее']
 ].map(([id, name]) => ({ id, name, kind: 'switch' as const }));
 

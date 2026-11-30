@@ -10,11 +10,12 @@ import { probeSsh } from './ssh/probe';
 import { utils as ssh2Utils } from 'ssh2';
 import { createSshKey, tcpCheck, validHost, type LocalTools } from './tools';
 import { sftpDownload, sftpList, sftpMkdir, sftpRealpath, sftpRemove, sftpRename, sftpUpload } from './ssh/extras';
+import { SftpTransfers } from './ssh/transfer';
 import type { BackupService } from './backups';
 import { listAutoBackups } from './backups';
 import type { DataPaths } from './paths';
 import { API_SPEC, EVENT_CHANNEL, type NadEvent, type AnyPrompt, type DevicesExportOptions } from '../shared/ipc';
-import type { AppInfo, CommandKind, DeviceInput, DeviceSecretsInput, HostKeyPrompt, KbdPrompt } from '../shared/types';
+import type { AppInfo, CommandKind, DeviceInput, DeviceSecretsInput, HostKeyPrompt, KbdPrompt, SftpTransferSpec } from '../shared/types';
 import { builtinProfiles } from '../../data/index';
 import { importTxtBytes, previewTxtBytes } from './seed';
 import * as io from './importExport';
@@ -164,6 +165,29 @@ type Handler = (...args: never[]) => unknown;
 export function registerIpc(ctx: IpcContext, bridge: RendererPromptBridge): void {
   const { db, vault, sessions, tunnels, backups, paths } = ctx;
   const changed = (what: 'commands' | 'devices' | 'scenarios' | 'history' | 'settings' | 'all') => sendEvent(ctx.getWindow(), { type: 'data:changed', what });
+  const transfers = new SftpTransfers((sid) => sessions.session(sid).openSftp());
+  transfers.onProgress = (progress) => sendEvent(ctx.getWindow(), { type: 'sftp:progress', progress });
+  transfers.onFinish = (p, spec) => {
+    let d: { id: number; name: string };
+    try {
+      d = sessions.device(spec.sessionId);
+    } catch {
+      return;
+    }
+    const what = `${p.filesDone} из ${p.filesTotal} файлов, ${(p.bytesDone / 1024 ** 2).toFixed(1)} МБ`;
+    const dir = spec.direction === 'upload' ? `загружено на сервер: ${spec.sources.join(', ')} → ${spec.targetDir}` : `скачано: ${spec.sources.join(', ')} → ${spec.targetDir}`;
+    db.addHistory({
+      deviceId: d.id,
+      deviceName: d.name,
+      command: `[SFTP] ${dir}`,
+      source: 'reference',
+      risk: spec.direction === 'upload' ? 'change' : 'info',
+      result: p.state === 'cancelled' ? 'cancelled' : p.state === 'error' ? 'error' : 'done',
+      note: `${what}${p.errorCount ? `, ошибок: ${p.errorCount}` : ''}${p.message ? ` — ${p.message}` : ''}`
+    });
+    db.flush();
+    changed('history');
+  };
 
   const handlers: Record<string, Record<string, Handler>> = {
     app: {
@@ -189,6 +213,10 @@ export function registerIpc(ctx: IpcContext, bridge: RendererPromptBridge): void
       selectFile: async (o: { title?: string; filters?: { name: string; extensions: string[] }[] }) => {
         const r = await dialog.showOpenDialog(ctx.getWindow()!, { title: o.title, filters: o.filters, properties: ['openFile'] });
         return r.canceled ? null : r.filePaths[0];
+      },
+      selectFiles: async (o: { title?: string; filters?: { name: string; extensions: string[] }[] }) => {
+        const r = await dialog.showOpenDialog(ctx.getWindow()!, { title: o.title, filters: o.filters, properties: ['openFile', 'multiSelections'] });
+        return r.canceled ? [] : r.filePaths;
       },
       selectSaveFile: async (o: { title?: string; defaultPath?: string; filters?: { name: string; extensions: string[] }[] }) => {
         const r = await dialog.showSaveDialog(ctx.getWindow()!, { title: o.title, defaultPath: o.defaultPath, filters: o.filters });
@@ -516,7 +544,14 @@ export function registerIpc(ctx: IpcContext, bridge: RendererPromptBridge): void
         const d = sessions.device(id);
         db.addHistory({ deviceId: d.id, deviceName: d.name, command: `[SFTP] удалён ${p}`, source: 'reference', risk: 'danger', result: 'done', note: '' });
       },
-      home: async (id: string) => sftpRealpath(await sessions.session(id).sftp(), '.')
+      home: async (id: string) => sftpRealpath(await sessions.session(id).sftp(), '.'),
+      startTransfer: (spec: SftpTransferSpec) => {
+        sessions.session(spec.sessionId); // понятная ошибка, если сессия не SSH
+        return transfers.start(spec);
+      },
+      cancelTransfer: (id: string) => transfers.cancel(id),
+      transfers: (sessionId?: string) => transfers.list(sessionId),
+      dismissTransfer: (id: string) => transfers.dismiss(id)
     },
     tunnels: {
       list: () => tunnels.list(),

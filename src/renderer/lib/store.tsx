@@ -24,6 +24,7 @@ import { GUIDES } from '../../../data/guides/index';
 import { categoryName } from '../../shared/categories';
 import { getPlatform } from '../../shared/platforms';
 import * as terms from './terminals';
+import { fmtSize, plural } from './format';
 
 export type { Section } from './sections';
 import type { Section } from './sections';
@@ -321,6 +322,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         case 'tunnels:changed':
           setTunnels(e.tunnels);
           break;
+        case 'sftp:progress': {
+          const p = e.progress;
+          const what = `${p.direction === 'upload' ? 'Загрузка на сервер' : 'Скачивание'} «${p.title}»`;
+          if (p.state === 'done') toast(`${what}: готово, ${p.filesDone} ${plural(p.filesDone, 'файл', 'файла', 'файлов')}, ${fmtSize(p.bytesDone)}${p.errorCount ? `, ошибок: ${p.errorCount}` : ''}`, p.errorCount ? 'warn' : 'ok');
+          else if (p.state === 'error') toast(`${what}: ошибка${p.message ? ` — ${p.message}` : ''}`, 'error');
+          else if (p.state === 'cancelled') toast(`${what}: отменено, перенесено ${p.filesDone} из ${p.filesTotal}`, 'info');
+          break;
+        }
         case 'data:changed':
           void refresh(e.what === 'history' ? 'commands' : (e.what as never));
           break;

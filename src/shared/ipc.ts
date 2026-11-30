@@ -28,6 +28,8 @@ import type {
   SessionInfo,
   Settings,
   SftpEntry,
+  SftpTransferProgress,
+  SftpTransferSpec,
   TemplateParamDef,
   TunnelInfo,
   TunnelSpec,
@@ -39,7 +41,7 @@ import type { MonitorEvent, MonitorMap, MonitorMapInput, MonitorNode, MonitorNod
 import type { PmEntryDetails, PmEntryInput, PmEntrySummary, PmExportFormat, PmGroup, PmImportOptions, PmImportPreview, PmImportResult, PmLockReason, PmStatus } from './passwords';
 
 export const API_SPEC = {
-  app: ['info', 'openExternal', 'showItemInFolder', 'openPath', 'selectFile', 'selectSaveFile', 'selectDirectory', 'clipboardWrite', 'clipboardRead', 'setZoom', 'relaunch', 'readTextFile', 'writeTextFile', 'ready'],
+  app: ['info', 'openExternal', 'showItemInFolder', 'openPath', 'selectFile', 'selectFiles', 'selectSaveFile', 'selectDirectory', 'clipboardWrite', 'clipboardRead', 'setZoom', 'relaunch', 'readTextFile', 'writeTextFile', 'ready'],
   settings: ['get', 'set'],
   commands: ['list', 'save', 'remove', 'setFlags', 'restoreDeleted'],
   devices: ['list', 'save', 'remove', 'duplicate', 'setFavorite', 'secretsState', 'knownHosts', 'forgetHostKey'],
@@ -52,7 +54,7 @@ export const API_SPEC = {
   serial: ['feed', 'opened', 'closed', 'listBegin', 'listEnd'],
   tools: ['run', 'stop', 'tcpCheck', 'createKey'],
   prompts: ['respond'],
-  sftp: ['list', 'download', 'upload', 'mkdir', 'rename', 'remove', 'home'],
+  sftp: ['list', 'download', 'upload', 'mkdir', 'rename', 'remove', 'home', 'startTransfer', 'cancelTransfer', 'transfers', 'dismissTransfer'],
   tunnels: ['list', 'start', 'stop'],
   backups: ['list', 'fetchSwitchConfig', 'read', 'diff', 'remove', 'downloadLinux'],
   diagnostics: ['save', 'list'],
@@ -95,6 +97,7 @@ export type NadEvent =
   | { type: 'ssh:closed'; id: string }
   | { type: 'prompt'; prompt: AnyPrompt }
   | { type: 'tunnels:changed'; tunnels: TunnelInfo[] }
+  | { type: 'sftp:progress'; progress: SftpTransferProgress }
   | { type: 'menu'; action: string }
   | { type: 'app:error'; message: string }
   | { type: 'serial:open'; id: string; portName: string; baudRate: number }
@@ -180,6 +183,8 @@ export interface NadApi {
     showItemInFolder(path: string): Promise<void>;
     openPath(path: string): Promise<string>;
     selectFile(opts: { title?: string; filters?: FileFilter[] }): Promise<string | null>;
+    /** Выбор нескольких файлов; пустой список — отмена. */
+    selectFiles(opts: { title?: string; filters?: FileFilter[] }): Promise<string[]>;
     selectSaveFile(opts: { title?: string; defaultPath?: string; filters?: FileFilter[] }): Promise<string | null>;
     selectDirectory(opts: { title?: string }): Promise<string | null>;
     clipboardWrite(text: string): Promise<void>;
@@ -331,6 +336,12 @@ export interface NadApi {
     rename(sessionId: string, from: string, to: string): Promise<void>;
     remove(sessionId: string, path: string, isDir: boolean): Promise<void>;
     home(sessionId: string): Promise<string>;
+    /** Начать перенос файлов и папок; ход переноса приходит событиями sftp:progress. */
+    startTransfer(spec: SftpTransferSpec): Promise<SftpTransferProgress>;
+    cancelTransfer(id: string): Promise<boolean>;
+    /** Текущие и недавно завершённые переносы (для строки состояния). */
+    transfers(sessionId?: string): Promise<SftpTransferProgress[]>;
+    dismissTransfer(id: string): Promise<void>;
   };
   tunnels: {
     list(): Promise<TunnelInfo[]>;

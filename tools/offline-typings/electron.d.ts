@@ -48,6 +48,7 @@ declare module 'electron' {
     removeListener(ch: string, l: (...args: any[]) => void): void;
   };
   export const contextBridge: { exposeInMainWorld(key: string, api: unknown): void };
+  export const webUtils: { getPathForFile(file: unknown): string };
   export const app: {
     getPath(name: string): string;
     setPath(name: string, p: string): void;

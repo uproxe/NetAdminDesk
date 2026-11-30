@@ -1,5 +1,5 @@
 // Preload: открывает интерфейсу только перечисленные в API_SPEC методы (contextIsolation, sandbox).
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 import { API_SPEC, EVENT_CHANNEL, type NadEvent } from '../shared/ipc';
 
 const api: Record<string, unknown> = {};
@@ -14,5 +14,7 @@ api.on = (listener: (e: NadEvent) => void) => {
   return () => ipcRenderer.removeListener(EVENT_CHANNEL, h);
 };
 api.platform = process.platform;
+// Путь к файлу или папке, перетащенным в окно (в Electron 32+ свойства File.path больше нет).
+api.pathForFile = (f: Parameters<typeof webUtils.getPathForFile>[0]) => webUtils.getPathForFile(f);
 
 contextBridge.exposeInMainWorld('nad', api);

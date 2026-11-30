@@ -3,7 +3,7 @@
 // Без переменных окружения тесты пропускаются.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import net from 'node:net';
@@ -12,7 +12,8 @@ import { Vault } from '../../src/main/vault';
 import { SessionManager, type PromptBridge } from '../../src/main/ssh/manager';
 import { blankDevice } from '../../src/main/importExport';
 import { TunnelManager, sftpDownload, sftpList, sftpRealpath, sftpRemove, sftpUpload } from '../../src/main/ssh/extras';
-import type { HostKeyPrompt } from '../../src/shared/types';
+import { SftpTransfers } from '../../src/main/ssh/transfer';
+import type { HostKeyPrompt, SftpTransferProgress } from '../../src/shared/types';
 
 const HOST = process.env.NAD_SSH_HOST;
 const PORT = Number(process.env.NAD_SSH_PORT ?? 2222);
@@ -110,6 +111,67 @@ test('SFTP: загрузка, список, скачивание, удалени
   await sftpDownload(sftp, `${home}/nad-up.txt`, join(dir, 'down.txt'));
   assert.equal(readFileSync(join(dir, 'down.txt'), 'utf8'), 'привет, sftp\n');
   await sftpRemove(sftp, `${home}/nad-up.txt`, false);
+  mgr.disconnect(info.id);
+});
+
+test('SFTP: общий канал не расходует лимит сессий сервера (MaxSessions)', { skip }, async () => {
+  const { dev, mgr } = await setup('accept');
+  const info = await mgr.connect(dev.id, { cols: 120, rows: 32 });
+  const home = await sftpRealpath(await mgr.session(info.id).sftp(), '.');
+  // раньше каждый вызов открывал новый канал, и после ~9 переходов сервер отказывал
+  for (let i = 0; i < 25; i++) await sftpList(await mgr.session(info.id).sftp(), home);
+  mgr.disconnect(info.id);
+});
+
+test('SFTP: перенос папки целиком туда и обратно, ход переноса, отмена', { skip }, async () => {
+  const { dev, mgr } = await setup('accept');
+  const info = await mgr.connect(dev.id, { cols: 120, rows: 32 });
+  const home = await sftpRealpath(await mgr.session(info.id).sftp(), '.');
+  const xfer = new SftpTransfers((sid) => mgr.session(sid).openSftp(), { emitMs: 0, keepFinished: 10 });
+  const events: SftpTransferProgress[] = [];
+  const done = new Map<string, (p: SftpTransferProgress) => void>();
+  xfer.onProgress = (p) => events.push(p);
+  xfer.onFinish = (p) => done.get(p.id)?.(p);
+  const wait = (id: string) => new Promise<SftpTransferProgress>((res) => done.set(id, res));
+
+  const dir = mkdtempSync(join(tmpdir(), 'nad-xfer-'));
+  const name = `nad-папка-${Date.now()}`;
+  mkdirSync(join(dir, name, 'вложенная', 'ещё'), { recursive: true });
+  writeFileSync(join(dir, name, 'файл.txt'), 'привет\n');
+  writeFileSync(join(dir, name, 'вложенная', 'пусто'), '');
+  writeFileSync(join(dir, name, 'вложенная', 'ещё', 'big.bin'), Buffer.alloc(3 * 1024 * 1024, 5));
+
+  const up = await wait(xfer.start({ sessionId: info.id, direction: 'upload', sources: [join(dir, name)], targetDir: home }).id);
+  assert.equal(up.state, 'done', up.errors.join('; '));
+  assert.equal(up.filesDone, 3);
+  assert.equal(up.bytesDone, up.bytesTotal);
+  assert.ok(events.some((e) => e.state === 'running' && e.bytesDone > 0 && e.bytesDone < e.bytesTotal), 'промежуточный прогресс приходит');
+  const remote = await sftpList(await mgr.session(info.id).sftp(), `${home}/${name}/вложенная/ещё`);
+  assert.equal(remote.find((e) => e.name === 'big.bin')?.size, 3 * 1024 * 1024);
+
+  const back = join(dir, 'back');
+  mkdirSync(back);
+  const down = await wait(xfer.start({ sessionId: info.id, direction: 'download', sources: [`${home}/${name}`], targetDir: back }).id);
+  assert.equal(down.state, 'done', down.errors.join('; '));
+  assert.equal(readFileSync(join(back, name, 'файл.txt'), 'utf8'), 'привет\n');
+  assert.equal(readFileSync(join(back, name, 'вложенная', 'пусто'), 'utf8'), '');
+  assert.equal(readFileSync(join(back, name, 'вложенная', 'ещё', 'big.bin')).length, 3 * 1024 * 1024);
+
+  // отмена большого файла: канал закрывается, обрезанный файл удаляется
+  writeFileSync(join(dir, 'huge.bin'), Buffer.alloc(256 * 1024 * 1024, 1));
+  const c = xfer.start({ sessionId: info.id, direction: 'upload', sources: [join(dir, 'huge.bin')], targetDir: home });
+  const cFin = wait(c.id);
+  while (!events.some((e) => e.id === c.id && (e.bytesDone > 0 || e.state === 'done'))) await new Promise((r) => setTimeout(r, 2));
+  const cancelled = xfer.cancel(c.id);
+  const cr = await cFin;
+  if (cancelled) {
+    assert.equal(cr.state, 'cancelled');
+    const after = await sftpList(await mgr.session(info.id).sftp(), home);
+    assert.ok(!after.some((e) => e.name === 'huge.bin'), 'обрезанный файл удалён');
+  } else assert.equal(cr.state, 'done');
+  // уборка на сервере
+  await mgr.exec(info.id, `rm -rf "${home}/${name}" "${home}/huge.bin"`, { source: 'diagnostic', risk: 'info' });
+  assert.ok(existsSync(join(back, name)));
   mgr.disconnect(info.id);
 });
 

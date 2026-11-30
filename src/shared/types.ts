@@ -420,6 +420,50 @@ export interface SftpEntry {
   mode: string;
 }
 
+/** Перенос файлов и папок по SFTP: что и куда. */
+export interface SftpTransferSpec {
+  sessionId: string;
+  direction: 'upload' | 'download';
+  /** Локальные пути (upload) или пути на сервере (download): файлы и папки. */
+  sources: string[];
+  /** Папка назначения: на сервере (upload) или на компьютере (download). */
+  targetDir: string;
+  /** Новое имя — только при переносе одного объекта («Сохранить как»). */
+  targetName?: string;
+}
+
+/** Состояние переноса для строки состояния. */
+export interface SftpTransferProgress {
+  id: string;
+  sessionId: string;
+  direction: 'upload' | 'download';
+  /** Что переносится: имя первого объекта и «ещё N». */
+  title: string;
+  targetDir: string;
+  state: 'scanning' | 'running' | 'done' | 'cancelled' | 'error';
+  filesTotal: number;
+  filesDone: number;
+  filesFailed: number;
+  dirsTotal: number;
+  bytesTotal: number;
+  bytesDone: number;
+  /** Байты файлов, которые не удалось перенести (для доли выполненного). */
+  bytesFailed: number;
+  /** Пропущено: символические ссылки и специальные файлы. */
+  skipped: number;
+  /** Текущий файл — путь относительно переносимой папки. */
+  current: string;
+  /** Скорость, байт в секунду. */
+  speed: number;
+  startedAt: number;
+  finishedAt?: number;
+  /** Первые ошибки (не больше 50) и их общее число. */
+  errors: string[];
+  errorCount: number;
+  /** Причина, по которой перенос остановлен целиком. */
+  message?: string;
+}
+
 export interface TunnelSpec {
   sessionId: string;
   type: 'local' | 'remote' | 'dynamic';

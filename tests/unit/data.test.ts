@@ -126,7 +126,7 @@ test('руководства: платформы блоков кода изве�
 
 test('UserGate: справочник, руководства, сценарии и профиль диагностики', () => {
   const ug = BUILTIN_COMMANDS.filter((c) => c.platform === 'usergate');
-  assert.ok(ug.length >= 60, `команд UserGate ${ug.length}`);
+  assert.ok(ug.length >= 170, `команд UserGate ${ug.length}`);
   // записи по документации, на оборудовании не проверены — все помечены «Требует проверки»
   assert.ok(ug.every((c) => c.needsReview && !c.verified));
   assert.ok(ug.filter((c) => c.risk === 'info').length >= 40);

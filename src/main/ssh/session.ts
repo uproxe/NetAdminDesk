@@ -227,7 +227,36 @@ export class SshSession extends ShellSession {
     });
   }
 
+  private sftpShared: Promise<SFTPWrapper> | null = null;
+
+  /**
+   * Общий SFTP-канал сессии для просмотра папок и мелких операций. Раньше каждый вызов
+   * открывал новый канал и не закрывал его — сервер (OpenSSH, MaxSessions 10) после
+   * нескольких переходов по папкам отказывал в новых каналах.
+   */
   sftp(): Promise<SFTPWrapper> {
+    if (!this.sftpShared) {
+      const pending = this.openSftp();
+      this.sftpShared = pending;
+      pending.then(
+        (s) => {
+          const reset = () => {
+            if (this.sftpShared === pending) this.sftpShared = null;
+          };
+          s.on('close', reset);
+          s.on('end', reset);
+          s.on('error', reset);
+        },
+        () => {
+          if (this.sftpShared === pending) this.sftpShared = null;
+        }
+      );
+    }
+    return this.sftpShared;
+  }
+
+  /** Отдельный SFTP-канал (для переноса, который можно прервать закрытием канала). */
+  openSftp(): Promise<SFTPWrapper> {
     return new Promise((resolve, reject) => this.client.sftp((err, s) => (err ? reject(err) : resolve(s))));
   }
 

@@ -9,11 +9,18 @@ declare module 'ssh2' {
   }
   export interface Attrs { mode: number; size: number; mtime: number; atime: number; uid: number; gid: number }
   export interface FileEntry { filename: string; longname: string; attrs: Attrs }
-  export interface SFTPWrapper {
+  export interface TransferOptions { concurrency?: number; chunkSize?: number; step?: (total: number, nb: number, fsize: number) => void; mode?: number | string }
+  export interface SFTPWrapper extends EventEmitter {
     readdir(p: string, cb: (err: Error | undefined, list: FileEntry[]) => void): void;
     realpath(p: string, cb: (err: Error | undefined, abs: string) => void): void;
     fastGet(r: string, l: string, cb: (err?: Error) => void): void;
+    fastGet(r: string, l: string, o: TransferOptions, cb: (err?: Error) => void): void;
     fastPut(l: string, r: string, cb: (err?: Error) => void): void;
+    fastPut(l: string, r: string, o: TransferOptions, cb: (err?: Error) => void): void;
+    lstat(p: string, cb: (err: Error | undefined, st: Attrs) => void): void;
+    open(p: string, flags: string, cb: (err: Error | undefined, handle: Buffer) => void): void;
+    close(handle: Buffer, cb: (err?: Error) => void): void;
+    end(): void;
     mkdir(p: string, cb: (err?: Error) => void): void;
     rename(a: string, b: string, cb: (err?: Error) => void): void;
     rmdir(p: string, cb: (err?: Error) => void): void;

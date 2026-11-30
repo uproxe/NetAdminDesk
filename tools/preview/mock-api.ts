@@ -17,6 +17,8 @@ import type {
   Scenario,
   SessionInfo,
   Settings,
+  SftpTransferProgress,
+  SftpTransferSpec,
   TemplateParamDef,
   TxtParseReport,
   VaultStatus
@@ -38,6 +40,67 @@ const now = () => new Date().toISOString();
 const ago = (min: number) => new Date(Date.now() - min * 60000).toISOString();
 const listeners = new Set<(e: NadEvent) => void>();
 const emit = (e: NadEvent) => setTimeout(() => listeners.forEach((l) => l(e)), 0);
+
+// Имитация переноса по SFTP: подсчёт, затем перенос с прогрессом (для проверки строки состояния)
+const mockTransfers = new Map<string, SftpTransferProgress>();
+function mockTransfer(spec: SftpTransferSpec): SftpTransferProgress {
+  const id = `xfer-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const name = spec.sources[0].split(/[\\/]/).pop() || spec.sources[0];
+  const t: SftpTransferProgress = {
+    id, sessionId: spec.sessionId, direction: spec.direction, title: name + (spec.sources.length > 1 ? ` и ещё ${spec.sources.length - 1}` : ''), targetDir: spec.targetDir,
+    state: 'scanning', filesTotal: 0, filesDone: 0, filesFailed: 0, dirsTotal: 0, bytesTotal: 0, bytesDone: 0, bytesFailed: 0, skipped: 0, current: '', speed: 0, startedAt: Date.now(), errors: [], errorCount: 0
+  };
+  mockTransfers.set(id, t);
+  const files = Array.from({ length: 48 }, (_, i) => ({ rel: `${name}/${i < 20 ? 'src' : 'assets/img'}/file-${String(i + 1).padStart(2, '0')}.${i < 20 ? 'ts' : 'png'}`, size: 200_000 + ((i * 7919) % 900_000) }));
+  let i = 0;
+  const tick = () => {
+    if (t.state === 'cancelled') {
+      t.finishedAt = Date.now();
+      t.current = '';
+      t.speed = 0;
+      emit({ type: 'sftp:progress', progress: { ...t } });
+      return;
+    }
+    if (t.state === 'scanning') {
+      const f = files[i++];
+      t.filesTotal++;
+      t.bytesTotal += f.size;
+      t.current = f.rel;
+      if (i >= files.length) {
+        t.state = 'running';
+        t.dirsTotal = 3;
+        t.skipped = 1;
+        i = 0;
+      }
+    } else {
+      const f = files[i];
+      t.current = f.rel;
+      if (i === 33) {
+        t.filesFailed++;
+        t.bytesFailed += f.size;
+        t.errorCount++;
+        t.errors.push(`${f.rel}: Permission denied`);
+      } else {
+        t.filesDone++;
+        t.bytesDone += f.size;
+      }
+      t.speed = 3_400_000 + (i % 5) * 250_000;
+      i++;
+      if (i >= files.length) {
+        t.state = 'done';
+        t.current = '';
+        t.speed = 0;
+        t.finishedAt = Date.now();
+        emit({ type: 'sftp:progress', progress: { ...t, errors: [...t.errors] } });
+        return;
+      }
+    }
+    emit({ type: 'sftp:progress', progress: { ...t, errors: [...t.errors] } });
+    setTimeout(tick, t.state === 'scanning' ? 15 : 160);
+  };
+  setTimeout(tick, 50);
+  return { ...t };
+}
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v)) as T;
 
 // ---- Данные ----
@@ -229,11 +292,12 @@ function waitPrompt(p: AnyPrompt): Promise<unknown> {
 const api: NadApi & { platform: string } = {
   platform: /Mac/.test(navigator.platform) ? 'darwin' : 'linux',
   app: {
-    info: async () => ({ version: '1.4.0-preview', platform: 'preview', arch: 'browser', dataDir: '/demo/NetAdmin Desk', dbPath: '/demo/NetAdmin Desk/netadmin.db', portable: false, electron: '—', node: '—', chrome: navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1] ?? '—', schemaVersion: 1, dbDriver: 'имитация' }),
+    info: async () => ({ version: '1.5.0-preview', platform: 'preview', arch: 'browser', dataDir: '/demo/NetAdmin Desk', dbPath: '/demo/NetAdmin Desk/netadmin.db', portable: false, electron: '—', node: '—', chrome: navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1] ?? '—', schemaVersion: 1, dbDriver: 'имитация' }),
     openExternal: async () => {},
     showItemInFolder: async () => {},
     openPath: async () => '',
     selectFile: async (o) => (/перенос/i.test(o?.title ?? '') ? '/demo/netadmin-devices-2026-11-18.nadevices' : '/demo/komandy-kommutatorov.txt'),
+    selectFiles: async () => ['/demo/backup.tar.gz', '/demo/notes.txt'],
     selectSaveFile: async (o) => `/demo/${o.defaultPath ?? 'export'}`,
     selectDirectory: async () => '/demo',
     clipboardWrite: async (t) => {
@@ -484,16 +548,27 @@ const api: NadApi & { platform: string } = {
   },
   sftp: {
     list: async (_s, path) => [
-      { name: '..', path: path.replace(/\/[^/]+$/, '') || '/', isDir: true, size: 0, mtime: Date.now() / 1000, mode: 'drwxr-xr-x' },
-      { name: 'etc', path: `${path}/etc`.replace('//', '/'), isDir: true, size: 0, mtime: Date.now() / 1000, mode: 'drwxr-xr-x' },
-      { name: 'notes.txt', path: `${path}/notes.txt`.replace('//', '/'), isDir: false, size: 1834, mtime: Date.now() / 1000 - 3600, mode: '-rw-r--r--' }
+      { name: '..', path: path.replace(/\/[^/]+$/, '') || '/', isDir: true, size: 0, mtime: Date.now(), mode: 'drwxr-xr-x' },
+      { name: 'etc', path: `${path}/etc`.replace('//', '/'), isDir: true, size: 0, mtime: Date.now(), mode: 'drwxr-xr-x' },
+      { name: 'notes.txt', path: `${path}/notes.txt`.replace('//', '/'), isDir: false, size: 1834, mtime: Date.now() - 3600_000, mode: '-rw-r--r--' }
     ],
     download: async () => {},
     upload: async () => {},
     mkdir: async () => {},
     rename: async () => {},
     remove: async () => {},
-    home: async () => '/home/user'
+    home: async () => '/home/user',
+    startTransfer: async (spec) => mockTransfer(spec),
+    cancelTransfer: async (id) => {
+      const t = mockTransfers.get(id);
+      if (!t || !['scanning', 'running'].includes(t.state)) return false;
+      t.state = 'cancelled';
+      return true;
+    },
+    transfers: async (sid) => [...mockTransfers.values()].filter((t) => !sid || t.sessionId === sid).map((t) => ({ ...t })),
+    dismissTransfer: async (id) => {
+      mockTransfers.delete(id);
+    }
   },
   tunnels: { list: async () => [], start: async (s) => ({ ...s, id: 't1', status: 'listening', connections: 0 }), stop: async () => {} },
   backups: {

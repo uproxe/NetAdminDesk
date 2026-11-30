@@ -45,6 +45,10 @@ declare module 'react' {
   export interface WheelEvent<T = Element> extends MouseEvent<T> {
     deltaY: number;
   }
+  export interface DragEvent<T = Element> extends MouseEvent<T> {
+    dataTransfer: DataTransfer;
+    relatedTarget: EventTarget | null;
+  }
   export interface KeyboardEvent<T = Element> {
     key: string;
     code: string;

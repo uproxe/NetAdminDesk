@@ -293,7 +293,7 @@ const EXTRA: ProfileMap = {
     'ports-overview': [x('show network interface')],
     'time-check': [x('date')],
     'route-check': [x('show network route ip {{IP}}')],
-    'host-reach': [x('ping hostname {{HOST}} count 4', 'без count ping не остановится сам'), x('traceroute hostname {{HOST}}')],
+    'host-reach': [x('ping host {{HOST}} count 4', 'без count ping не остановится сам'), x('traceroute host {{HOST}}')],
     connections: [x('show traffic connections dest-ip {{IP}}'), x('show traffic connections source-ip {{IP}}')],
     'blocked-ip': [x('show blocked-ip')],
     'cluster-check': [x('show ha-cluster state'), x('show ha-cluster tablestat'), x('show ha-cluster failover')]

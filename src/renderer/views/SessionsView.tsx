@@ -1,7 +1,7 @@
 // Сессии: вкладки (SSH, Telnet, COM-порт), терминал xterm.js, разделение экрана, ввод во все сессии,
 // окно команд, быстрые команды, справочник в соседней панели, SFTP, туннели.
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react';
-import { api } from '../api';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
+import { api, filePath } from '../api';
 import { useApp, errMsg, type OpenSession } from '../lib/store';
 import * as terms from '../lib/terminals';
 import { Icon } from '../lib/icons';
@@ -12,7 +12,7 @@ import { colorCss, blankDevice, PROTOCOL_LABELS } from '../components/DeviceEdit
 import { getPlatform } from '../../shared/platforms';
 import { parseQuickAddress } from '../../shared/address';
 import { classifyCommand, maxRisk, RISK_LABELS } from '../../shared/risk';
-import type { CommandRecord, RiskLevel, SftpEntry, TunnelSpec } from '../../shared/types';
+import type { CommandRecord, RiskLevel, SftpEntry, SftpTransferProgress, SftpTransferSpec, TunnelSpec } from '../../shared/types';
 import { fmtDate, fmtSize, plural } from '../lib/format';
 
 const MAX_PANES = 4;
@@ -898,6 +898,10 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
   const [path, setPath] = useState<string>('');
   const [items, setItems] = useState<SftpEntry[]>([]);
   const [busy, setBusy] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const [transfers, setTransfers] = useState<SftpTransferProgress[]>([]);
+  const pathRef = useRef(path);
+  pathRef.current = path;
   const load = useCallback(
     async (p: string) => {
       setBusy(true);
@@ -915,34 +919,77 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
   useEffect(() => {
     void api.sftp.home(s.id).then(load, (e) => app.toast(errMsg(e), 'error'));
   }, [s.id, load, app]);
+  // Переносы этой сессии: уже идущие (окно могли закрыть и открыть снова) и новые
+  useEffect(() => {
+    void api.sftp.transfers(s.id).then((list) => setTransfers(list.sort((a, b) => b.startedAt - a.startedAt)));
+    return api.on((e) => {
+      if (e.type !== 'sftp:progress' || e.progress.sessionId !== s.id) return;
+      const p = e.progress;
+      setTransfers((list) => (list.some((x) => x.id === p.id) ? list.map((x) => (x.id === p.id ? p : x)) : [p, ...list]));
+      if (FINISHED.has(p.state) && p.direction === 'upload' && p.targetDir.replace(/\/$/, '') === pathRef.current.replace(/\/$/, '')) void load(pathRef.current);
+    });
+  }, [s.id, load]);
+  const here = (name: string) => `${path.replace(/\/$/, '')}/${name}`;
   const up = () => load(path.replace(/\/[^/]+\/?$/, '') || '/');
+
+  const start = async (spec: Omit<SftpTransferSpec, 'sessionId'>) => {
+    try {
+      const p = await api.sftp.startTransfer({ ...spec, sessionId: s.id });
+      setTransfers((list) => (list.some((x) => x.id === p.id) ? list : [p, ...list]));
+    } catch (err) {
+      app.toast(errMsg(err), 'error');
+    }
+  };
+  /** Загрузка файлов и папок с компьютера в текущую папку сервера. */
+  const uploadPaths = async (paths: string[]) => {
+    if (!paths.length || !path) return;
+    const names = paths.map(baseName);
+    const clash = items.filter((e) => names.includes(e.name)).map((e) => e.name);
+    if (
+      clash.length &&
+      !(await app.confirm({
+        title: 'Уже есть на сервере',
+        text: (
+          <>
+            В <code>{path}</code> уже есть: <b>{clash.join(', ')}</b>. Файлы с такими именами будут заменены, в папки добавятся новые файлы. Продолжить?
+          </>
+        ),
+        okText: 'Заменить'
+      }))
+    )
+      return;
+    await start({ direction: 'upload', sources: paths, targetDir: path });
+  };
+  const uploadFiles = async () => uploadPaths(await api.app.selectFiles({ title: 'Файлы для загрузки на сервер' }));
+  const uploadFolder = async () => {
+    const dir = await api.app.selectDirectory({ title: 'Папка для загрузки на сервер (вместе с содержимым)' });
+    if (dir) await uploadPaths([dir]);
+  };
+  const onDrop = (ev: DragEvent<HTMLDivElement>) => {
+    ev.preventDefault();
+    setDrag(false);
+    const paths = [...ev.dataTransfer.files].map((f) => filePath(f)).filter((p): p is string => !!p);
+    if (!paths.length) return app.toast('Не удалось определить, что перетащено. Используйте «Загрузить файлы» или «Загрузить папку».', 'error');
+    void uploadPaths(paths);
+  };
   const download = async (e: SftpEntry) => {
+    if (e.isDir) {
+      const dir = await api.app.selectDirectory({ title: `Куда сохранить папку «${e.name}»` });
+      if (dir) await start({ direction: 'download', sources: [e.path], targetDir: dir });
+      return;
+    }
     const local = await api.app.selectSaveFile({ title: 'Сохранить файл', defaultPath: e.name });
     if (!local) return;
-    try {
-      await api.sftp.download(s.id, e.path, local);
-      app.toast(`Скачано: ${local}`, 'ok');
-    } catch (err) {
-      app.toast(errMsg(err), 'error');
-    }
-  };
-  const upload = async () => {
-    const local = await api.app.selectFile({ title: 'Файл для загрузки на сервер' });
-    if (!local) return;
-    const name = local.split(/[\\/]/).pop()!;
-    try {
-      await api.sftp.upload(s.id, local, `${path.replace(/\/$/, '')}/${name}`);
-      app.toast(`Загружено: ${name}`, 'ok');
-      await load(path);
-    } catch (err) {
-      app.toast(errMsg(err), 'error');
-    }
+    const cut = Math.max(local.lastIndexOf('/'), local.lastIndexOf('\\'));
+    const dir = local.slice(0, cut);
+    // «C:\file.txt» → папка «C:\», «/file» → «/»
+    await start({ direction: 'download', sources: [e.path], targetDir: !dir || dir.endsWith(':') ? local.slice(0, cut + 1) : dir, targetName: local.slice(cut + 1) });
   };
   const mkdir = async () => {
-    const name = await askText(app.openDialog, 'Новый каталог', `Имя каталога в ${path}`);
+    const name = await askText(app.openDialog, 'Новая папка', `Имя папки в ${path}`);
     if (!name) return;
     try {
-      await api.sftp.mkdir(s.id, `${path.replace(/\/$/, '')}/${name}`);
+      await api.sftp.mkdir(s.id, here(name));
       await load(path);
     } catch (err) {
       app.toast(errMsg(err), 'error');
@@ -952,14 +999,14 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
     const name = await askText(app.openDialog, 'Переименовать', 'Новое имя', e.name);
     if (!name || name === e.name) return;
     try {
-      await api.sftp.rename(s.id, e.path, `${path.replace(/\/$/, '')}/${name}`);
+      await api.sftp.rename(s.id, e.path, here(name));
       await load(path);
     } catch (err) {
       app.toast(errMsg(err), 'error');
     }
   };
   const remove = async (e: SftpEntry) => {
-    if (!(await app.confirm({ title: 'Удалить?', text: <>Удалить {e.isDir ? 'каталог (только пустой)' : 'файл'} <code>{e.path}</code> на сервере {s.deviceName}?</>, okText: 'Удалить', danger: true }))) return;
+    if (!(await app.confirm({ title: 'Удалить?', text: <>Удалить {e.isDir ? 'папку (только пустую)' : 'файл'} <code>{e.path}</code> на сервере {s.deviceName}?</>, okText: 'Удалить', danger: true }))) return;
     try {
       await api.sftp.remove(s.id, e.path, e.isDir);
       await load(path);
@@ -967,20 +1014,47 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
       app.toast(errMsg(err), 'error');
     }
   };
+  const dismiss = (id: string) => {
+    void api.sftp.dismissTransfer(id);
+    setTransfers((list) => list.filter((x) => x.id !== id));
+  };
+  const rows = items.filter((e) => e.name !== '.');
   return (
     <Modal title={`SFTP: ${s.deviceName}`} width="xwide" onClose={onClose}>
-      <div className="row" style={{ marginBottom: 10 }}>
-        <Button size="sm" icon="chevronRight" style={{ transform: 'rotate(-90deg)' }} onClick={up} title="Вверх" />
-        <input className="input mono" value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load(path)} />
-        <Button size="sm" icon="refresh" onClick={() => load(path)} />
-        <Button size="sm" icon="upload" onClick={upload}>
-          Загрузить
+      <div className="row" style={{ marginBottom: 10, flexWrap: 'wrap' }}>
+        <Button size="sm" icon="chevronRight" style={{ transform: 'rotate(-90deg)' }} onClick={up} title="На уровень выше" />
+        <input className="input mono" style={{ flex: 1, minWidth: 200 }} value={path} onChange={(e) => setPath(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && load(path)} />
+        <Button size="sm" icon="refresh" onClick={() => load(path)} title="Обновить" />
+        <Button size="sm" icon="upload" onClick={uploadFiles} title="Выбрать один или несколько файлов на компьютере">
+          Загрузить файлы
         </Button>
-        <Button size="sm" icon="folder" onClick={mkdir}>
-          Каталог
+        <Button size="sm" icon="folder" onClick={uploadFolder} title="Загрузить папку с компьютера вместе со всеми вложенными папками и файлами">
+          Загрузить папку
+        </Button>
+        <Button size="sm" icon="plus" onClick={mkdir}>
+          Новая папка
         </Button>
       </div>
-      <div style={{ maxHeight: '58vh', overflowY: 'auto', border: '1px solid var(--border)', borderRadius: 6, opacity: busy ? 0.6 : 1 }}>
+      <div
+        className={`sftp-drop${drag ? ' sftp-drop-active' : ''}`}
+        style={{ opacity: busy ? 0.6 : 1 }}
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          if (!drag) setDrag(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false);
+        }}
+        onDrop={onDrop}
+      >
+        {drag && (
+          <div className="sftp-drop-hint">
+            <Icon name="upload" size={22} />
+            Отпустите, чтобы загрузить в <code>{path}</code>
+          </div>
+        )}
         <table className="table">
           <thead>
             <tr>
@@ -992,7 +1066,7 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
             </tr>
           </thead>
           <tbody>
-            {items.map((e) => (
+            {rows.map((e) => (
               <tr key={e.path} onDoubleClick={() => (e.isDir ? load(e.path) : download(e))} style={{ cursor: 'pointer' }}>
                 <td>
                   <span className="row">
@@ -1004,18 +1078,142 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
                 <td className="mono small">{e.mode}</td>
                 <td className="small muted">{fmtDate(new Date(e.mtime).toISOString())}</td>
                 <td>
-                  <span className="row" style={{ gap: 2 }}>
-                    {!e.isDir && <Button size="sm" variant="ghost" iconOnly icon="download" title="Скачать" onClick={() => download(e)} />}
-                    <Button size="sm" variant="ghost" iconOnly icon="edit" title="Переименовать" onClick={() => rename(e)} />
-                    <Button size="sm" variant="ghost" iconOnly icon="trash" title="Удалить" onClick={() => remove(e)} />
-                  </span>
+                  {e.name !== '..' && (
+                    <span className="row" style={{ gap: 2 }}>
+                      <Button size="sm" variant="ghost" iconOnly icon="download" title={e.isDir ? 'Скачать папку целиком' : 'Скачать'} onClick={() => download(e)} />
+                      <Button size="sm" variant="ghost" iconOnly icon="edit" title="Переименовать" onClick={() => rename(e)} />
+                      <Button size="sm" variant="ghost" iconOnly icon="trash" title="Удалить" onClick={() => remove(e)} />
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}
+            {!rows.some((e) => e.name !== '..') && !busy && (
+              <tr>
+                <td colSpan={5} className="muted small" style={{ textAlign: 'center', padding: 18 }}>
+                  Папка пуста
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
+      <div className="small muted" style={{ marginTop: 6 }}>
+        Перетащите файлы или папки с компьютера в список, чтобы загрузить их сюда. Двойной щелчок по папке — открыть, по файлу — скачать.
+      </div>
+      {transfers.length > 0 && (
+        <div className="xfer-list">
+          {transfers.slice(0, 4).map((p) => (
+            <TransferBar key={p.id} p={p} onCancel={() => void api.sftp.cancelTransfer(p.id)} onDismiss={() => dismiss(p.id)} />
+          ))}
+        </div>
+      )}
     </Modal>
+  );
+}
+
+const FINISHED = new Set<SftpTransferProgress['state']>(['done', 'cancelled', 'error']);
+
+function baseName(p: string): string {
+  return p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p;
+}
+
+/** Длительность словами: «45 с», «3 мин 10 с», «1 ч 5 мин». */
+function fmtDuration(sec: number): string {
+  const t = Math.max(0, Math.round(sec));
+  if (t < 60) return `${t} с`;
+  if (t < 3600) return `${Math.floor(t / 60)} мин${t % 60 ? ` ${t % 60} с` : ''}`;
+  return `${Math.floor(t / 3600)} ч ${Math.floor((t % 3600) / 60)} мин`;
+}
+
+/** Строка состояния переноса: сколько файлов и байт перенесено, скорость, остаток времени. */
+function TransferBar({ p, onCancel, onDismiss }: { p: SftpTransferProgress; onCancel: () => void; onDismiss: () => void }) {
+  const active = !FINISHED.has(p.state);
+  const share = p.bytesTotal > 0 ? (p.bytesDone + p.bytesFailed) / p.bytesTotal : p.filesTotal > 0 ? (p.filesDone + p.filesFailed) / p.filesTotal : active ? 0 : 1;
+  const pct = Math.min(100, Math.floor(share * 100));
+  const left = p.state === 'running' && p.speed > 0 ? (p.bytesTotal - p.bytesDone - p.bytesFailed) / p.speed : null;
+  const took = ((p.finishedAt ?? Date.now()) - p.startedAt) / 1000;
+  const where = p.direction === 'upload' ? 'На сервер' : 'На компьютер';
+  const status =
+    p.state === 'scanning'
+      ? 'Подсчёт файлов…'
+      : p.state === 'running'
+        ? `${pct}%`
+        : p.state === 'cancelled'
+          ? 'Отменено'
+          : p.state === 'error'
+            ? 'Ошибка'
+            : p.errorCount
+              ? 'Готово, есть ошибки'
+              : 'Готово';
+  const tone = p.state === 'error' ? 'danger' : p.state === 'cancelled' || (p.state === 'done' && p.errorCount) ? 'warn' : p.state === 'done' ? 'ok' : 'accent';
+  return (
+    <div className={`xfer xfer-${tone}`}>
+      <div className="row" style={{ gap: 8 }}>
+        <Icon name={p.direction === 'upload' ? 'upload' : 'download'} size={15} />
+        <b className="xfer-title" title={p.title}>
+          {where}: {p.title}
+        </b>
+        <span className="small muted xfer-target" title={p.targetDir}>
+          → {p.targetDir}
+        </span>
+        <span className="xfer-status">{status}</span>
+        {active ? (
+          <Button size="sm" variant="ghost" icon="x" onClick={onCancel} title="Остановить перенос. Недокачанный файл будет удалён, уже перенесённые останутся.">
+            Отменить
+          </Button>
+        ) : (
+          <>
+            {p.direction === 'download' && p.filesDone > 0 && (
+              <Button size="sm" variant="ghost" icon="folder" onClick={() => void api.app.openPath(p.targetDir)}>
+                Открыть папку
+              </Button>
+            )}
+            <Button size="sm" variant="ghost" iconOnly icon="x" onClick={onDismiss} title="Скрыть" />
+          </>
+        )}
+      </div>
+      <div className="xfer-track" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <div className={`xfer-fill${p.state === 'scanning' ? ' xfer-indeterminate' : ''}`} style={{ width: p.state === 'scanning' ? '30%' : `${pct}%` }} />
+      </div>
+      <div className="small xfer-stats">
+        {p.state === 'scanning' ? (
+          <>
+            Найдено: {p.filesTotal} {plural(p.filesTotal, 'файл', 'файла', 'файлов')}, {fmtSize(p.bytesTotal)}
+          </>
+        ) : (
+          <>
+            Файлы: <b>{p.filesDone}</b> из {p.filesTotal} · <b>{fmtSize(p.bytesDone)}</b> из {fmtSize(p.bytesTotal)}
+            {p.state === 'running' && p.speed > 0 && <> · {fmtSize(Math.round(p.speed))}/с</>}
+            {left !== null && <> · осталось ≈ {fmtDuration(left)}</>}
+            {!active && <> · за {fmtDuration(took)}</>}
+          </>
+        )}
+        {p.filesFailed > 0 && <span className="xfer-bad"> · не перенесено: {p.filesFailed}</span>}
+        {p.skipped > 0 && <span className="muted"> · пропущено ссылок и спецфайлов: {p.skipped}</span>}
+      </div>
+      {active && p.current && (
+        <div className="mono small muted xfer-current" title={p.current}>
+          {p.current}
+        </div>
+      )}
+      {p.message && <div className="small xfer-bad">{p.message}</div>}
+      {p.errorCount > 0 && (
+        <details className="small" style={{ marginTop: 4 }}>
+          <summary>
+            Ошибки: {p.errorCount}
+            {p.errorCount > p.errors.length ? ` (показаны первые ${p.errors.length})` : ''}
+          </summary>
+          <ul className="xfer-errors">
+            {p.errors.map((e, i) => (
+              <li key={i} className="mono">
+                {e}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
   );
 }
 
