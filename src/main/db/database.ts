@@ -32,6 +32,7 @@ export const DEFAULT_SETTINGS: Settings = {
   terminalFontSize: 14,
   terminalScrollback: 10000,
   terminalCursorBlink: true,
+  terminalNoAltScreen: true,
   copyOnSelect: false,
   readOnlyMode: false,
   logTypedCommands: true,

@@ -282,6 +282,8 @@ export interface Settings extends ThemeSettings {
   terminalFontSize: number;
   terminalScrollback: number;
   terminalCursorBlink: boolean;
+  /** Не переключаться на альтернативный экран: весь вывод — в прокрутку, колесо листает вывод. */
+  terminalNoAltScreen: boolean;
   copyOnSelect: boolean;
   readOnlyMode: boolean;
   logTypedCommands: boolean;

@@ -1,4 +1,5 @@
 // Реестр терминалов xterm.js: по одному экземпляру на SSH-сессию, живёт независимо от переключения вкладок.
+import { filterAltScreen, newAltScreenState, type AltScreenState } from '../../shared/altScreen';
 import { Terminal, type IDecoration, type ITheme } from '@xterm/xterm';
 import { HIGHLIGHT_COLORS, highlightRanges } from '../../shared/termHighlight';
 import { FitAddon } from '@xterm/addon-fit';
@@ -23,6 +24,8 @@ interface TermEntry {
   host: HTMLDivElement;
   opened: boolean;
   hl: Highlighter;
+  /** Разрезанная между кусками вывода escape-последовательность (для фильтра альтернативного экрана). */
+  alt: AltScreenState;
 }
 
 /**
@@ -101,6 +104,22 @@ class Highlighter {
 
 const terms = new Map<string, TermEntry>();
 const pending = new Map<string, string>();
+/** Убирать переключения на альтернативный экран (настройка «Весь вывод — в прокрутку»). */
+let noAltScreen = true;
+
+/** Пишет вывод сервера в терминал, при необходимости убирая альтернативный экран. */
+function feed(e: TermEntry, data: string): void {
+  if (noAltScreen) {
+    const out = filterAltScreen(e.alt, data, e.term.rows);
+    if (out) e.term.write(out);
+  } else {
+    if (e.alt.carry) {
+      data = e.alt.carry + data;
+      e.alt.carry = '';
+    }
+    e.term.write(data);
+  }
+}
 
 const DARK: ITheme = {
   background: '#0a0e13',
@@ -213,12 +232,13 @@ export function createTerminal(id: string, settings: Settings, h: TermHandlers):
   host.style.height = '100%';
   const hl = new Highlighter(term);
   hl.configure(settings.terminalHighlight ?? true, settings.theme === 'light' ? 'light' : 'dark');
-  const entry: TermEntry = { term, fit, search, host, opened: false, hl };
+  noAltScreen = settings.terminalNoAltScreen ?? true;
+  const entry: TermEntry = { term, fit, search, host, opened: false, hl, alt: newAltScreenState() };
   terms.set(id, entry);
   const buffered = pending.get(id);
   if (buffered) {
     pending.delete(id);
-    term.write(buffered);
+    feed(entry, buffered);
   }
   return entry;
 }
@@ -247,7 +267,7 @@ export function fitTerminal(id: string): { cols: number; rows: number } | null {
 
 export function writeTerminal(id: string, data: string): void {
   const e = terms.get(id);
-  if (e) e.term.write(data);
+  if (e) feed(e, data);
   else pending.set(id, (pending.get(id) ?? '') + data);
 }
 
@@ -308,11 +328,12 @@ export function renameTerminal(from: string, to: string): void {
   const buffered = pending.get(to);
   if (buffered) {
     pending.delete(to);
-    e.term.write(buffered);
+    feed(e, buffered);
   }
 }
 
 export function applyTerminalSettings(s: Settings): void {
+  noAltScreen = s.terminalNoAltScreen ?? true;
   for (const [, e] of terms) {
     e.term.options.fontSize = s.terminalFontSize;
     e.term.options.fontFamily = s.monoFont || DEFAULT_MONO;

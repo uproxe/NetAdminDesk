@@ -101,6 +101,12 @@ function TerminalSettings() {
       </div>
       <Toggle label="Мигающий курсор" checked={s.terminalCursorBlink} onChange={(v) => app.updateSettings({ terminalCursorBlink: v })} />
       <Toggle
+        label="Весь вывод — в прокрутку (без альтернативного экрана)"
+        desc="Колесо мыши и полоса прокрутки всегда листают вывод, в том числе внутри tmux, screen, mc, less. Если выключить, после выхода из полноэкранной программы экран будет возвращаться как был, но её вывод в прокрутку не попадёт, а колесо внутри неё будет посылать стрелки вверх/вниз (в оболочке это листание истории команд). Действует на новый вывод."
+        checked={s.terminalNoAltScreen ?? true}
+        onChange={(v) => app.updateSettings({ terminalNoAltScreen: v })}
+      />
+      <Toggle
         label="Подсветка вывода"
         desc="Цветом выделяются состояния (up — зелёным, down и ошибки — красным, notconnect и disabled — жёлтым), ненулевые счётчики ошибок, IP- и MAC-адреса, имена интерфейсов. Текст вывода не меняется: копирование и журналы получают исходный текст."
         checked={s.terminalHighlight}
