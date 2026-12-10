@@ -2,8 +2,8 @@
 # Находит зелёную проверку коммита в main — из неё выпуск релиза берёт готовые установщики,
 # ничего не собирая заново. Печатает номер запуска; если подходящего нет — код выхода 1.
 #
-# Обязательны все задания, кроме сборки macOS: её результат необязателен — .dmg, собранный позже
-# (например, после ночного «Re-run failed jobs»), сам добавится в уже выпущенный релиз.
+# Обязательны все задания, кроме сборки macOS и Android: их результат необязателен — .dmg или .apk,
+# собранные позже (например, после ночного «Re-run failed jobs»), сами добавятся в уже выпущенный релиз.
 #
 #   REPO=владелец/репозиторий SHA=<коммит> bash scripts/ci-release-source.sh
 set -euo pipefail
@@ -15,8 +15,8 @@ runs="$(gh api "repos/$REPO/actions/workflows/build.yml/runs?head_sha=$SHA&event
 
 for r in $runs; do
   jobs="$(gh api "repos/$REPO/actions/runs/$r/jobs?filter=latest&per_page=100")"
-  # Задания, которые не прошли (macOS и пропущенные — не в счёт)
-  bad="$(jq -r '[.jobs[] | select((.name | startswith("Установщик macOS")) | not)
+  # Задания, которые не прошли (macOS, Android и пропущенные — не в счёт)
+  bad="$(jq -r '[.jobs[] | select((.name | startswith("Установщик macOS") or startswith("Приложение Android")) | not)
                  | select(.conclusion != "success" and .conclusion != "skipped") | .name] | join(", ")' <<<"$jobs")"
   # Обязательные: тесты, SSH, Windows, сборка пакетов Linux и установка в шести дистрибутивах
   have="$(jq '[.jobs[] | select(.conclusion == "success") | .name

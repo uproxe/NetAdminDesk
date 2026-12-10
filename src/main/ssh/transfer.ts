@@ -36,6 +36,8 @@ interface Job {
   /** Канал закрылся сам (обрыв соединения). */
   lost: boolean;
   sftp?: SFTPWrapper;
+  /** Перенос идёт в общем канале сессии (свой открыть не удалось): по окончании его не закрываем. */
+  shared?: boolean;
   samples: [number, number][];
   lastEmit: number;
   /** Вызывается при отмене: страховка, если закрытый канал не вернул ответ на запрос. */
@@ -97,7 +99,9 @@ export class SftpTransfers {
 
   constructor(
     private open: SftpOpener,
-    private opts: { emitMs: number; keepFinished: number } = { emitMs: 200, keepFinished: 20 }
+    private opts: { emitMs: number; keepFinished: number } = { emitMs: 200, keepFinished: 20 },
+    /** Общий канал сессии — запасной вариант, если сервер не даёт открыть отдельный. */
+    private openShared?: SftpOpener
   ) {}
 
   list(sessionId?: string): SftpTransferProgress[] {
@@ -187,7 +191,14 @@ export class SftpTransfers {
   private async run(j: Job): Promise<void> {
     const { spec, p } = j;
     try {
-      j.sftp = await this.open(spec.sessionId);
+      try {
+        j.sftp = await this.open(spec.sessionId);
+      } catch (e) {
+        // Сервер не дал отдельный канал (лимит MaxSessions) — переносим через общий канал окна SFTP
+        if (!this.openShared) throw e;
+        j.sftp = await this.openShared(spec.sessionId);
+        j.shared = true;
+      }
       j.sftp.on('close', () => {
         if (!j.cancelled && ['scanning', 'running'].includes(p.state)) j.lost = true;
       });
@@ -229,7 +240,8 @@ export class SftpTransfers {
       p.speed = 0;
       p.finishedAt = Date.now();
       try {
-        j.sftp?.end();
+        // общий канал после отмены тоже закрывается (так передача обрывается сразу) — сессия откроет новый
+        if (!j.shared || j.cancelled) j.sftp?.end();
       } catch {
         /* уже закрыт */
       }

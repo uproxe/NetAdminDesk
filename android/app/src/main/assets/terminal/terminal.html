@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<link rel="stylesheet" href="xterm.css">
+<style>
+  html, body { margin: 0; height: 100%; background: #0a0e13; overflow: hidden; }
+  /* Ширина и высота задаются из скрипта по размеру окна: в Android WebView, загруженном до раскладки
+     окна, «top/bottom» и проценты давали области терминала нулевую высоту. */
+  #t { position: absolute; top: 4px; left: 6px; width: calc(100vw - 8px); height: calc(100vh - 6px); }
+  .xterm .xterm-viewport::-webkit-scrollbar { width: 6px; }
+  .xterm .xterm-viewport::-webkit-scrollbar-thumb { background: rgba(227, 233, 240, 0.35); border-radius: 3px; }
+</style>
+</head>
+<body>
+<div id="t"></div>
+<script src="xterm.js"></script>
+<script>
+  // Терминал NetAdmin Desk для Android: xterm.js в WebView, связь с приложением через объект NAD.
+  const term = new Terminal({
+    fontSize: 13,
+    fontFamily: 'monospace',
+    cursorBlink: false, // мигание на телефоне только тратит заряд
+    scrollback: 5000,
+    theme: { background: '#0a0e13', foreground: '#e3e9f0', cursor: '#4d8dff', selectionBackground: '#2b4b80' }
+  });
+  term.open(document.getElementById('t'));
+
+  let ctrl = false;
+  term.onData((d) => {
+    // Ctrl с панели клавиш: следующая буква превращается в управляющий символ (Ctrl+C → \x03)
+    if (ctrl && d.length === 1) {
+      const c = d.toUpperCase().charCodeAt(0);
+      if (c >= 64 && c <= 95) d = String.fromCharCode(c - 64);
+      ctrl = false;
+      NAD.ctrlUsed();
+    }
+    NAD.input(d);
+  });
+  term.onResize(({ cols, rows }) => NAD.resize(cols, rows));
+
+  // Подгонка размера: область терминала — по размеру окна, число строк и столбцов — по её прямоугольнику.
+  // В Android WebView область без явных размеров получала нулевую высоту, и терминал был в одну строку.
+  function doFit() {
+    const t = document.getElementById('t');
+    t.style.width = Math.max(0, window.innerWidth - 8) + 'px';
+    t.style.height = Math.max(0, window.innerHeight - 6) + 'px';
+    const core = term._core;
+    const cell = core._renderService.dimensions.css.cell;
+    const r = t.getBoundingClientRect();
+    if (cell.width > 0 && cell.height > 0 && r.width > 0 && r.height > 0) {
+      const sb = core.viewport ? core.viewport.scrollBarWidth : 0;
+      const cols = Math.max(2, Math.floor((r.width - sb) / cell.width));
+      const rows = Math.max(1, Math.floor(r.height / cell.height));
+      if (cols !== term.cols || rows !== term.rows) {
+        try { core._renderService.clear(); } catch (e) {}
+        term.resize(cols, rows);
+      }
+    }
+    NAD.resize(term.cols, term.rows);
+    if (NAD.debug()) {
+      NAD.log('размер: ' + term.cols + '×' + term.rows + ', область ' + Math.round(r.width) + '×' + Math.round(r.height) +
+        ', стиль ' + getComputedStyle(t).height + ', ячейка ' + cell.width.toFixed(1) + '×' + cell.height.toFixed(1) +
+        ', окно ' + window.innerWidth + '×' + window.innerHeight);
+    }
+  }
+  // Размер подгоняется при любом изменении области терминала: страница загружается, когда окно
+  // приложения ещё не разложено (высота 0), а потом меняется при появлении клавиатуры и повороте.
+  window.addEventListener('resize', () => setTimeout(doFit, 30));
+  new ResizeObserver(() => doFit()).observe(document.getElementById('t'));
+
+  window.nad = {
+    write(b64) {
+      const bin = atob(b64);
+      const u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      term.write(u);
+    },
+    info(text) { term.write(text); },
+    setCtrl(v) { ctrl = !!v; },
+    font(delta) {
+      term.options.fontSize = Math.max(8, Math.min(28, term.options.fontSize + delta));
+      doFit();
+    },
+    // Стрелки с учётом режима «прикладных клавиш» (его включают vim, less, mc)
+    arrow(dir) { NAD.input('\x1b' + (term.modes.applicationCursorKeysMode ? 'O' : '[') + dir); },
+    paste(text) { term.paste(text); },
+    focus() { term.focus(); },
+    fit: doFit
+  };
+
+  // Касание терминала не должно забирать ввод у терминала. В Android WebView касание по экрану
+  // xterm.js снимало фокус с его поля ввода: клавиатура оставалась открытой, а буквы никуда не попадали.
+  // Надёжно фокус возвращает приложение (TermWebView.onTap → nad.focus() после касания); здесь —
+  // дополнительные меры для браузеров, где они срабатывают: отмена смены фокуса при «нажатии мыши»
+  // из касания, возврат фокуса сразу после касания и по «click» (он приходит только на касание без прокрутки).
+  const box = document.getElementById('t');
+  const ta = document.querySelector('.xterm-helper-textarea');
+  let touchedAt = 0;
+  box.addEventListener('pointerdown', () => { touchedAt = Date.now(); }, true);
+  box.addEventListener('mousedown', (e) => { if (!term.hasSelection()) e.preventDefault(); }, true);
+  box.addEventListener('click', () => term.focus(), true);
+  ta.addEventListener('blur', () => {
+    if (Date.now() - touchedAt < 800) setTimeout(() => term.focus(), 0);
+  });
+
+  // Экранная клавиатура передаёт текст не нажатиями клавиш, а вставкой (keydown с кодом 229, затем input).
+  // xterm.js 5.5 в этом случае теряет текст: доходит только первая буква, а слово перед «Ввод» пропадает.
+  // Поэтому keydown 229 до xterm.js не доходит, и вставленный текст он берёт из события input, как и
+  // положено; удаление и перевод строки из input передаются здесь. Набор со сборкой слова (composition)
+  // по-прежнему обрабатывает сам xterm.js.
+  let composing = false;
+  ta.addEventListener('compositionstart', () => { composing = true; });
+  ta.addEventListener('compositionend', () => { composing = false; });
+  box.addEventListener('keydown', (e) => {
+    if (e.target === ta && e.keyCode === 229) e.stopPropagation();
+  }, true);
+  box.addEventListener('input', (e) => {
+    if (e.target !== ta || composing || e.isComposing) return;
+    if (e.inputType === 'deleteContentBackward') NAD.input('\x7f');
+    else if (e.inputType === 'insertLineBreak' || e.inputType === 'insertParagraph') NAD.input('\r');
+    // поле ввода не копит текст: клавиатура каждый раз начинает с пустого поля
+    setTimeout(() => { if (!composing) ta.value = ''; }, 0);
+  }, true);
+
+  // Отладочная сборка: какие события клавиатуры доходят до терминала
+  if (NAD.debug()) {
+    for (const t of ['pointerdown', 'mousedown', 'click', 'touchend']) {
+      document.addEventListener(t, () => NAD.log(t), true);
+    }
+    window.addEventListener('blur', () => NAD.log('окно: blur'));
+    window.addEventListener('focus', () => NAD.log('окно: focus'));
+    for (const t of ['keydown', 'keypress', 'beforeinput', 'input', 'compositionstart', 'compositionend', 'focus', 'blur']) {
+      // Сами символы не пишутся (в терминале набирают и пароли): только тип события, служебные клавиши и длина
+      ta.addEventListener(t, (e) => NAD.log(t + (e.key && e.key.length > 1 ? ' key=' + e.key : '') + (e.keyCode ? ' code=' + e.keyCode : '') + (e.inputType ? ' type=' + e.inputType : '') + (e.data ? ' len=' + e.data.length : '')), true);
+    }
+  }
+
+  setTimeout(doFit, 50);
+  NAD.ready();
+</script>
+</body>
+</html>

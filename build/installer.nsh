@@ -4,7 +4,10 @@
 ; 2. Необязательный шаг «Дополнительно»: браузер NetLoom.
 ;    - галочка по умолчанию снята; рядом предупреждение, что для NetLoom нужен интернет;
 ;    - сам NetAdmin Desk ставится без интернета, NetLoom скачивается с GitHub только по галочке;
-;    - файл проверяется по SHA-256 из build/netloom.nsh и ставится в тихом режиме;
+;    - предлагается ПОСЛЕДНЯЯ версия NetLoom: установщик узнаёт её на GitHub при показе шага
+;      (адрес и SHA-256 — из сведений релиза); если GitHub недоступен — версия из build/netloom.nsh,
+;      которую сборка в CI обновляет до последней на момент сборки;
+;    - файл проверяется по SHA-256 и ставится в тихом режиме;
 ;    - NetLoom ставится от имени пользователя (как и при обычной установке NetLoom),
 ;      даже если NetAdmin Desk устанавливается «для всех пользователей» с правами администратора;
 ;    - если NetLoom поставить не удалось, NetAdmin Desk всё равно установлен — показывается причина.
@@ -38,6 +41,12 @@
 !macroend
 
 Var NetLoomWanted     ; 1 — ставить NetLoom
+Var NetLoomVer        ; предлагаемая версия NetLoom и её установщик (последняя на GitHub или из netloom.nsh)
+Var NetLoomUrl
+Var NetLoomSha
+Var NetLoomBytes
+Var NetLoomMb
+Var NetLoomResolved   ; 1 — последняя версия уже запрошена у GitHub
 Var NetLoomInstalled  ; установленная версия NetLoom или пусто
 Var NetLoomCheckbox   ; галочка на странице (пусто, если галочки нет)
 Var NetLoomBoldFont
@@ -50,6 +59,12 @@ Var NetLoomBoldFont
   ${EndIf}
 
   StrCpy $NetLoomWanted 0
+  StrCpy $NetLoomResolved 0
+  StrCpy $NetLoomVer "${NETLOOM_VERSION}"
+  StrCpy $NetLoomUrl "${NETLOOM_URL}"
+  StrCpy $NetLoomSha "${NETLOOM_SHA256}"
+  StrCpy $NetLoomBytes "${NETLOOM_BYTES}"
+  StrCpy $NetLoomMb "${NETLOOM_SIZE_MB}"
   Push $R0
   Push $R1
   ${GetParameters} $R0
@@ -82,21 +97,22 @@ Var NetLoomBoldFont
     ReadRegStr $0 HKCU "${NETLOOM_UNINST_KEY}" "DisplayVersion"
   FunctionEnd
 
+  ; Вход: $5 — адрес, $6 — SHA-256, $7 — размер в байтах, $8 — версия (регистры передаются и при UAC).
   ; Результат: $0 — код (0 — установлен), $1 — причина ошибки
   Function NetLoomDoInstall
     InitPluginsDir
     SetOutPath "$PLUGINSDIR"
     File "/oname=$PLUGINSDIR\netloom-install.ps1" "${BUILD_RESOURCES_DIR}\netloom-install.ps1"
-    StrCpy $2 "$PLUGINSDIR\NetLoom-${NETLOOM_VERSION}-setup.exe"
+    StrCpy $2 "$PLUGINSDIR\NetLoom-$8-setup.exe"
     StrCpy $1 ""
     Delete "${NETLOOM_LOG}"
     FileOpen $4 "${NETLOOM_LOG}" w
     FileWriteWord $4 0xFEFF
     FileClose $4
-    !insertmacro NetLoomLog "NetAdmin Desk: установка браузера NetLoom ${NETLOOM_VERSION}"
-    !insertmacro NetLoomLog "Загрузка: ${NETLOOM_URL}"
+    !insertmacro NetLoomLog "NetAdmin Desk: установка браузера NetLoom $8"
+    !insertmacro NetLoomLog "Загрузка: $5"
 
-    nsExec::ExecToLog /OEM '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\netloom-install.ps1" -Url "${NETLOOM_URL}" -Sha256 "${NETLOOM_SHA256}" -Out "$2" -ExpectedBytes ${NETLOOM_BYTES} -Log "${NETLOOM_LOG}"'
+    nsExec::ExecToLog /OEM '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\netloom-install.ps1" -Url "$5" -Sha256 "$6" -Out "$2" -ExpectedBytes $7 -Log "${NETLOOM_LOG}"'
     Pop $0
     !insertmacro NetLoomLog "Загрузка и проверка: код $0"
     ${If} $0 == 2
@@ -127,15 +143,15 @@ Var NetLoomBoldFont
       StrCpy $1 "установщик NetLoom завершился с кодом $0."
     ${Else}
       Call NetLoomReadVersion
-      ${If} $0 == "${NETLOOM_VERSION}"
+      ${If} $0 == "$8"
         StrCpy $0 0
       ${Else}
-        StrCpy $1 "после установки NetLoom ${NETLOOM_VERSION} не найден в списке программ (там: «$0»)."
+        StrCpy $1 "после установки NetLoom $8 не найден в списке программ (там: «$0»)."
         StrCpy $0 1
       ${EndIf}
     ${EndIf}
     ${If} $0 == 0
-      !insertmacro NetLoomLog "Готово: NetLoom ${NETLOOM_VERSION} установлен."
+      !insertmacro NetLoomLog "Готово: NetLoom $8 установлен."
     ${Else}
       !insertmacro NetLoomLog "Ошибка: $1"
     ${EndIf}
@@ -144,6 +160,33 @@ Var NetLoomBoldFont
   FunctionEnd
 
   ; --- выполняются в установщике; при установке «для всех» вызывают функции выше от имени пользователя ---
+
+  ; Узнать последнюю версию NetLoom на GitHub (один раз). Не получилось — остаётся версия из netloom.nsh.
+  Function NetLoomResolve
+    ${If} $NetLoomResolved == 1
+      Return
+    ${EndIf}
+    StrCpy $NetLoomResolved 1
+    Push $0
+    Push $1
+    InitPluginsDir
+    File "/oname=$PLUGINSDIR\netloom-install.ps1" "${BUILD_RESOURCES_DIR}\netloom-install.ps1"
+    Delete "$PLUGINSDIR\netloom-latest.ini"
+    nsExec::Exec '"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\netloom-install.ps1" -Resolve -Out "$PLUGINSDIR\netloom-latest.ini"'
+    Pop $0
+    ${If} $0 == 0
+      ReadINIStr $1 "$PLUGINSDIR\netloom-latest.ini" "netloom" "version"
+      ${If} $1 != ""
+        StrCpy $NetLoomVer $1
+        ReadINIStr $NetLoomUrl "$PLUGINSDIR\netloom-latest.ini" "netloom" "url"
+        ReadINIStr $NetLoomSha "$PLUGINSDIR\netloom-latest.ini" "netloom" "sha256"
+        ReadINIStr $NetLoomBytes "$PLUGINSDIR\netloom-latest.ini" "netloom" "bytes"
+        ReadINIStr $NetLoomMb "$PLUGINSDIR\netloom-latest.ini" "netloom" "sizemb"
+      ${EndIf}
+    ${EndIf}
+    Pop $1
+    Pop $0
+  FunctionEnd
 
   Function NetLoomGetInstalled
     Push $0
@@ -159,6 +202,7 @@ Var NetLoomBoldFont
 
   Function NetLoomPageShow
     Call NetLoomGetInstalled
+    Call NetLoomResolve
     !insertmacro MUI_HEADER_TEXT "Дополнительно" "Необязательные программы"
     nsDialogs::Create 1018
     Pop $0
@@ -169,18 +213,18 @@ Var NetLoomBoldFont
     StrCpy $NetLoomCheckbox ""
 
     ${If} $NetLoomInstalled != ""
-      ${VersionCompare} "$NetLoomInstalled" "${NETLOOM_VERSION}" $1
+      ${VersionCompare} "$NetLoomInstalled" "$NetLoomVer" $1
       ${If} $1 != 2
         ; установлена такая же или более новая версия — предлагать нечего
         StrCpy $NetLoomWanted 0
-        ${NSD_CreateLabel} 0 0 100% 24u "Браузер NetLoom $NetLoomInstalled уже установлен — дополнительно ставить ничего не нужно."
+        ${NSD_CreateLabel} 0 0 100% 24u "Браузер NetLoom $NetLoomInstalled уже установлен, это последняя версия — дополнительно ставить ничего не нужно."
         Pop $0
         nsDialogs::Show
         Return
       ${EndIf}
-      StrCpy $2 "Обновить браузер NetLoom до версии ${NETLOOM_VERSION} (сейчас $NetLoomInstalled)"
+      StrCpy $2 "Обновить браузер NetLoom до версии $NetLoomVer (сейчас $NetLoomInstalled)"
     ${Else}
-      StrCpy $2 "Также установить браузер NetLoom ${NETLOOM_VERSION}"
+      StrCpy $2 "Также установить браузер NetLoom $NetLoomVer"
     ${EndIf}
 
     ${NSD_CreateCheckbox} 0 0 100% 12u "$2"
@@ -194,7 +238,7 @@ Var NetLoomBoldFont
     ${NSD_CreateLabel} 12u 44u -12u 10u "Понадобится интернет"
     Pop $0
     SendMessage $0 ${WM_SETFONT} $NetLoomBoldFont 1
-    ${NSD_CreateLabel} 12u 56u -12u 40u "NetLoom (около ${NETLOOM_SIZE_MB} МБ) скачивается с github.com во время установки и перед запуском проверяется по контрольной сумме SHA-256. Без интернета NetLoom не установится, но сам NetAdmin Desk установится в любом случае — интернет ему не нужен."
+    ${NSD_CreateLabel} 12u 56u -12u 40u "NetLoom (около $NetLoomMb МБ) скачивается с github.com во время установки и перед запуском проверяется по контрольной сумме SHA-256. Без интернета NetLoom не установится, но сам NetAdmin Desk установится в любом случае — интернет ему не нужен."
     Pop $0
     nsDialogs::Show
   FunctionEnd
@@ -216,19 +260,33 @@ Var NetLoomBoldFont
     Push $2
     Push $3
     Push $4
-    DetailPrint "Браузер NetLoom ${NETLOOM_VERSION}: загрузка с github.com (около ${NETLOOM_SIZE_MB} МБ)…"
+    Push $5
+    Push $6
+    Push $7
+    Push $8
+    ; при тихой установке (/S /NETLOOM=1) шаг не показывался — узнать последнюю версию здесь
+    Call NetLoomResolve
+    StrCpy $5 $NetLoomUrl
+    StrCpy $6 $NetLoomSha
+    StrCpy $7 $NetLoomBytes
+    StrCpy $8 $NetLoomVer
+    DetailPrint "Браузер NetLoom $NetLoomVer: загрузка с github.com (около $NetLoomMb МБ)…"
     ${If} ${UAC_IsInnerInstance}
       !insertmacro UAC_AsUser_Call Function NetLoomDoInstall ${UAC_SYNCREGISTERS}
     ${Else}
       Call NetLoomDoInstall
     ${EndIf}
     ${If} $0 == 0
-      DetailPrint "Браузер NetLoom ${NETLOOM_VERSION} установлен."
+      DetailPrint "Браузер NetLoom $NetLoomVer установлен."
     ${Else}
       DetailPrint "Браузер NetLoom не установлен: $1"
       MessageBox MB_OK|MB_ICONEXCLAMATION "NetAdmin Desk установлен, а браузер NetLoom — нет:$\r$\n$1$\r$\n$\r$\nПодробности — в журнале %TEMP%\NetAdminDesk-NetLoom.log.$\r$\nNetLoom можно установить позже со страницы$\r$\n${NETLOOM_RELEASES}" /SD IDOK
     ${EndIf}
     SetOutPath "$INSTDIR"
+    Pop $8
+    Pop $7
+    Pop $6
+    Pop $5
     Pop $4
     Pop $3
     Pop $2

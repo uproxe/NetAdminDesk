@@ -165,7 +165,11 @@ type Handler = (...args: never[]) => unknown;
 export function registerIpc(ctx: IpcContext, bridge: RendererPromptBridge): void {
   const { db, vault, sessions, tunnels, backups, paths } = ctx;
   const changed = (what: 'commands' | 'devices' | 'scenarios' | 'history' | 'settings' | 'all') => sendEvent(ctx.getWindow(), { type: 'data:changed', what });
-  const transfers = new SftpTransfers((sid) => sessions.session(sid).openSftp());
+  const transfers = new SftpTransfers(
+    (sid) => sessions.session(sid).openSftp(),
+    undefined,
+    (sid) => sessions.session(sid).sftp()
+  );
   transfers.onProgress = (progress) => sendEvent(ctx.getWindow(), { type: 'sftp:progress', progress });
   transfers.onFinish = (p, spec) => {
     let d: { id: number; name: string };

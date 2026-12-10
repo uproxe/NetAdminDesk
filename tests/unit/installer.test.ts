@@ -34,13 +34,33 @@ test('установщик Windows: файлы с русским текстом 
   }
 });
 
+test('установщик Windows: сценарий NetLoom узнаёт последнюю версию и проверяет контрольную сумму', () => {
+  const ps = read('build/netloom-install.ps1').toString('utf8');
+  assert.match(ps, /\[switch\]\$Resolve/);
+  assert.match(ps, /api\.github\.com\/repos\/uproxe\/NetLoom\/releases\/latest/);
+  assert.match(ps, /digest[\s\S]*sha256:/, 'SHA-256 берётся из сведений релиза');
+  assert.match(ps, /без проверки файл не скачивается/, 'без контрольной суммы — отказ');
+  // командлеты из модулей-сценариев не используются (см. комментарий о PSModulePath в сценарии)
+  const code = ps
+    .split('\n')
+    .filter((l) => !l.trim().startsWith('#'))
+    .join('\n');
+  for (const c of ['Get-FileHash', 'Invoke-RestMethod', 'Invoke-WebRequest', 'ConvertFrom-Json', 'Select-Object']) assert.ok(!code.includes(c), c);
+});
+
 test('установщик Windows: NetLoom по умолчанию не ставится, предупреждение про интернет есть', () => {
   const nsh = read('build/installer.nsh').toString('utf8');
   assert.match(nsh, /^!ifndef BUILD_UNINSTALLER$/m, 'в деинсталлятор дополнения не попадают');
   assert.match(nsh, /StrCpy \$NetLoomWanted 0/, 'по умолчанию галочка снята');
   assert.match(nsh, /\$\{If\} \$NetLoomWanted == 1\s+\$\{NSD_Check\}/, 'галочка ставится только по ключу /NETLOOM=1');
   assert.match(nsh, /Понадобится интернет/);
-  assert.match(nsh, /-Sha256 "\$\{NETLOOM_SHA256\}"/, 'загрузка проверяется по контрольной сумме');
+  assert.match(nsh, /-Url "\$5" -Sha256 "\$6"/, 'загрузка проверяется по контрольной сумме');
+  // предлагается последняя версия NetLoom: установщик спрашивает GitHub, netloom.nsh — запасной вариант
+  assert.match(nsh, /Function NetLoomResolve[\s\S]*-Resolve -Out/, 'запрос последней версии на GitHub');
+  assert.match(nsh, /Call NetLoomGetInstalled\s+Call NetLoomResolve/, 'версия узнаётся при показе шага');
+  assert.match(nsh, /Function NetLoomInstallMain[\s\S]*Call NetLoomResolve/, 'и при тихой установке');
+  assert.match(nsh, /StrCpy \$NetLoomVer "\$\{NETLOOM_VERSION\}"/, 'без связи с GitHub — версия из netloom.nsh');
+  assert.doesNotMatch(nsh.slice(nsh.indexOf('Function NetLoomPageShow')), /\$\{NETLOOM_VERSION\}/, 'на шаге показывается найденная версия, а не зашитая');
   assert.match(nsh, /AtLeastWin10/, 'на старых Windows установщик сразу объясняет, почему нельзя');
 });
 

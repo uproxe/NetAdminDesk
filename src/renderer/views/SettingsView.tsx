@@ -473,12 +473,13 @@ function IssueList({ title, items, hideText }: { title: string; items: { line: n
 
 function TxtImportDialog({ path, onClose }: { path: string; onClose: () => void }) {
   const app = useApp();
+  const { toast } = app;
   const [pv, setPv] = useState<TxtPreview | null>(null);
   const [skip, setSkip] = useState(true);
   const [result, setResult] = useState<TxtParseReport | null>(null);
   useEffect(() => {
-    api.io.previewTxt(path).then(setPv, (e) => app.toast(errMsg(e), 'error'));
-  }, [path, app]);
+    api.io.previewTxt(path).then(setPv, (e) => toast(errMsg(e), 'error'));
+  }, [path, toast]);
   const run = async () => {
     try {
       const r = await api.io.importTxt(path, { skipDuplicates: skip });
@@ -557,11 +558,12 @@ function TxtImportDialog({ path, onClose }: { path: string; onClose: () => void 
 
 function JsonImportDialog({ path, onClose }: { path: string; onClose: () => void }) {
   const app = useApp();
+  const { toast } = app;
   const [pv, setPv] = useState<JsonPreview | null>(null);
   const [overwrite, setOverwrite] = useState(false);
   useEffect(() => {
-    api.io.previewJson(path).then(setPv, (e) => app.toast(errMsg(e), 'error'));
-  }, [path, app]);
+    api.io.previewJson(path).then(setPv, (e) => toast(errMsg(e), 'error'));
+  }, [path, toast]);
   const run = async () => {
     try {
       await api.io.importJson(path, { overwriteConflicts: overwrite });

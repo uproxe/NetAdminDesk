@@ -895,6 +895,10 @@ function SideReference({ session }: { session: OpenSession }) {
 
 function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
   const app = useApp();
+  // Только устойчивые функции: объект app новый при любом изменении состояния программы (например,
+  // при каждом уведомлении). Раньше эффекты зависели от app: окно возвращалось в домашнюю папку после
+  // каждого уведомления, а при ошибке SFTP уведомления и попытки открыть канал шли по кругу без конца.
+  const { toast } = app;
   const [path, setPath] = useState<string>('');
   const [items, setItems] = useState<SftpEntry[]>([]);
   const [busy, setBusy] = useState(false);
@@ -909,16 +913,16 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
         setItems(await api.sftp.list(s.id, p));
         setPath(p);
       } catch (e) {
-        app.toast(errMsg(e), 'error');
+        toast(errMsg(e), 'error');
       } finally {
         setBusy(false);
       }
     },
-    [s.id, app]
+    [s.id, toast]
   );
   useEffect(() => {
-    void api.sftp.home(s.id).then(load, (e) => app.toast(errMsg(e), 'error'));
-  }, [s.id, load, app]);
+    void api.sftp.home(s.id).then(load, (e) => toast(errMsg(e), 'error'));
+  }, [s.id, load, toast]);
   // Переносы этой сессии: уже идущие (окно могли закрыть и открыть снова) и новые
   useEffect(() => {
     void api.sftp.transfers(s.id).then((list) => setTransfers(list.sort((a, b) => b.startedAt - a.startedAt)));
@@ -937,7 +941,7 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
       const p = await api.sftp.startTransfer({ ...spec, sessionId: s.id });
       setTransfers((list) => (list.some((x) => x.id === p.id) ? list : [p, ...list]));
     } catch (err) {
-      app.toast(errMsg(err), 'error');
+      toast(errMsg(err), 'error');
     }
   };
   /** Загрузка файлов и папок с компьютера в текущую папку сервера. */
@@ -985,6 +989,13 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
     // «C:\file.txt» → папка «C:\», «/file» → «/»
     await start({ direction: 'download', sources: [e.path], targetDir: !dir || dir.endsWith(':') ? local.slice(0, cut + 1) : dir, targetName: local.slice(cut + 1) });
   };
+  /** Скачать открытую папку целиком. */
+  const downloadHere = async () => {
+    if (!path || path === '/') return;
+    const name = path.replace(/\/+$/, '').split('/').pop() || path;
+    const dir = await api.app.selectDirectory({ title: `Куда сохранить папку «${name}»` });
+    if (dir) await start({ direction: 'download', sources: [path.replace(/\/+$/, '')], targetDir: dir });
+  };
   const mkdir = async () => {
     const name = await askText(app.openDialog, 'Новая папка', `Имя папки в ${path}`);
     if (!name) return;
@@ -1030,6 +1041,9 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
         </Button>
         <Button size="sm" icon="folder" onClick={uploadFolder} title="Загрузить папку с компьютера вместе со всеми вложенными папками и файлами">
           Загрузить папку
+        </Button>
+        <Button size="sm" icon="download" onClick={downloadHere} disabled={!path || path === '/'} title="Скачать на компьютер открытую папку целиком, со всеми вложенными папками и файлами">
+          Скачать папку
         </Button>
         <Button size="sm" icon="plus" onClick={mkdir}>
           Новая папка

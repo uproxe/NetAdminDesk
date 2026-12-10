@@ -193,6 +193,31 @@ test('перенос: ошибки по отдельным файлам не о�
   assert.equal(bad.errorCount, 1);
 });
 
+test('перенос: если сервер не дал отдельный канал, используется общий канал окна SFTP', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'nad-xfer-'));
+  const server = join(base, 'server');
+  mkdirSync(join(server, 'home'), { recursive: true });
+  writeFileSync(join(base, 'a.txt'), 'AAA');
+  const shared = new FakeSftp(server);
+  let openTries = 0;
+  const done = new Map<string, (p: SftpTransferProgress) => void>();
+  const mgr = new SftpTransfers(
+    async () => {
+      openTries++;
+      throw new Error('(SSH) Channel open failure: open failed');
+    },
+    { emitMs: 0, keepFinished: 5 },
+    async () => shared as unknown as SFTPWrapper
+  );
+  mgr.onFinish = (p) => done.get(p.id)?.(p);
+  const s = mgr.start({ sessionId: 's1', direction: 'upload', sources: [join(base, 'a.txt')], targetDir: '/home' });
+  const r = await new Promise<SftpTransferProgress>((res) => done.set(s.id, res));
+  assert.equal(openTries, 1);
+  assert.equal(r.state, 'done', r.message ?? '');
+  assert.equal(readFileSync(join(server, 'home', 'a.txt'), 'utf8'), 'AAA');
+  assert.equal(shared.closed, false, 'общий канал после переноса не закрывается — окно SFTP продолжает им пользоваться');
+});
+
 test('имена с сервера для Windows', () => {
   assert.equal(localSafeName('a:b?.txt', 'win32'), 'a_b_.txt');
   assert.equal(localSafeName('con', 'win32'), '_con');

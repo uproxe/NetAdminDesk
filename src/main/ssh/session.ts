@@ -1,5 +1,6 @@
 // SSH-сессия: интерактивный PTY-shell (для коммутаторов и Linux), захват вывода команд,
 // exec (только Linux), SFTP, проверка ключа хоста, устаревшие алгоритмы — по устройству.
+import { explainChannelError } from './channelError';
 import { createHash } from 'node:crypto';
 import { StringDecoder } from 'node:string_decoder';
 import { Client, type ClientChannel, type ConnectConfig, type SFTPWrapper } from 'ssh2';
@@ -210,7 +211,7 @@ export class SshSession extends ShellSession {
     const started = Date.now();
     return new Promise((resolve, reject) => {
       this.client.exec(command, (err, ch) => {
-        if (err) return reject(err);
+        if (err) return reject(explainChannelError(err));
         let stdout = '';
         let stderr = '';
         const t = setTimeout(() => {
@@ -257,7 +258,7 @@ export class SshSession extends ShellSession {
 
   /** Отдельный SFTP-канал (для переноса, который можно прервать закрытием канала). */
   openSftp(): Promise<SFTPWrapper> {
-    return new Promise((resolve, reject) => this.client.sftp((err, s) => (err ? reject(err) : resolve(s))));
+    return new Promise((resolve, reject) => this.client.sftp((err, s) => (err ? reject(explainChannelError(err)) : resolve(s))));
   }
 
   get sshClient(): Client {

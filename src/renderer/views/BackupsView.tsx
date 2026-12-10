@@ -173,12 +173,13 @@ export function BackupsView() {
 
 function DiffDialog({ a, b, onClose }: { a: BackupRecord; b: BackupRecord; onClose: () => void }) {
   const app = useApp();
+  const { toast } = app;
   const [ignoreWs, setIgnoreWs] = useState(false);
   const [ignoreVol, setIgnoreVol] = useState(true);
   const [res, setRes] = useState<{ hunks: DiffHunk[]; stats: { added: number; removed: number; unchanged: number } } | null>(null);
   useEffect(() => {
-    api.backups.diff(a.id, b.id, { ignoreWhitespace: ignoreWs, ignoreVolatile: ignoreVol }).then(setRes, (e) => app.toast(errMsg(e), 'error'));
-  }, [a.id, b.id, ignoreWs, ignoreVol, app]);
+    api.backups.diff(a.id, b.id, { ignoreWhitespace: ignoreWs, ignoreVolatile: ignoreVol }).then(setRes, (e) => toast(errMsg(e), 'error'));
+  }, [a.id, b.id, ignoreWs, ignoreVol, toast]);
   return (
     <Modal title="Сравнение конфигураций" width="xwide" onClose={onClose} footer={<Button onClick={onClose}>Закрыть</Button>}>
       <div className="row wrap" style={{ marginBottom: 10 }}>

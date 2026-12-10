@@ -254,7 +254,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const toast = useCallback((text: string, kind: Toast['kind'] = 'info') => {
     const id = toastId++;
-    setToasts((t) => [...t, { id, text, kind }]);
+    // Такое же уведомление уже на экране — второе не добавляется (повторяющиеся ошибки не заполняют экран)
+    setToasts((t) => (t.some((x) => x.text === text && x.kind === kind) ? t : [...t.slice(-4), { id, text, kind }]));
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 7000 : 3500);
   }, []);
 

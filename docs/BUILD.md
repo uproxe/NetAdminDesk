@@ -63,11 +63,13 @@ npm run dist:linux   # на Linux   → release/netadmindesk-linux-amd64.{deb,rp
 
 ### Браузер NetLoom в установщике Windows
 
-Шаг «Дополнительно» и проверка версии Windows — в `build/installer.nsh` (electron-builder подключает его сам). NetLoom в установщик не вшит: он скачивается во время установки, только если отмечена галочка, сценарием `build/netloom-install.ps1`, который сохраняет файл, лишь когда SHA-256 совпала. Адрес, сумма и размер закреплены в `build/netloom.nsh`. Новую версию NetLoom подключают так:
+Шаг «Дополнительно» и проверка версии Windows — в `build/installer.nsh` (electron-builder подключает его сам). NetLoom в установщик не вшит: он скачивается во время установки, только если отмечена галочка, сценарием `build/netloom-install.ps1`, который сохраняет файл, лишь когда SHA-256 совпала.
+
+**Какая версия предлагается.** При показе шага (и при тихой установке `/S /NETLOOM=1`) установщик запускает `netloom-install.ps1 -Resolve`: тот спрашивает GitHub о последнем релизе NetLoom (`/repos/uproxe/NetLoom/releases/latest`) и берёт адрес установщика для Windows x64, его SHA-256 (поле `digest` в сведениях о файле, иначе файл `<имя>.sha256` рядом) и размер. Без контрольной суммы файл не скачивается. Если GitHub недоступен, используется версия из `build/netloom.nsh` — сборка в CI перед упаковкой обновляет её до последней (`node scripts/update-netloom.mjs --latest`). Вручную:
 
 ```bash
-node scripts/update-netloom.mjs 1.0.4   # скачает установщик NetLoom из релиза и пересчитает сумму и размер
-git diff build/netloom.nsh               # проверить и закоммитить
+node scripts/update-netloom.mjs 1.1.0     # конкретная версия: скачает установщик и пересчитает сумму и размер
+node scripts/update-netloom.mjs --latest  # последний релиз
 ```
 
 Сценарий загрузки не использует `Get-FileHash` и другие команды из модулей-сценариев: если установщик запущен из PowerShell 7, Windows PowerShell 5.1 наследует его пути модулей (`PSModulePath`) и не может их загрузить. Сумма считается средствами .NET во время загрузки. Шаги пишутся в журнал `%TEMP%\NetAdminDesk-NetLoom.log` (UTF-16 с BOM).
@@ -91,6 +93,25 @@ python3 scripts/make-icons.py   # нужны rsvg-convert (librsvg) и Pillow
 | `build/trayTemplate.png`, `@2x` | строка меню macOS (силуэт, цвет подставляет система) |
 
 Знак в интерфейсе (боковая панель, «О программе») — компонент `src/renderer/components/Logo.tsx` с той же геометрией.
+
+## Приложение для Android
+
+Папка `android/` — отдельный простой SSH-клиент: Kotlin, Jetpack Compose, JSch (форк mwiede) с Bouncy Castle, терминал — xterm.js в WebView (файлы xterm лежат в `app/src/main/assets/terminal/`). Версия берётся из файла `VERSION` в корне (код версии = 10000·major + 100·minor + patch). Сборка — в CI, задание «Приложение Android»:
+
+```bash
+cd android
+gradle :app:testDebugUnitTest :app:assembleRelease   # нужны JDK 17, Gradle 8.14 и Android SDK 35
+```
+
+**Подпись.** Чтобы новые версии ставились поверх старых без удаления (и без потери сохранённых подключений), APK всегда подписывается одним и тем же ключом. Ключ хранится в секретах репозитория GitHub, в коде его нет:
+
+1. На GitHub: **Settings → Secrets and variables → Actions → New repository secret** (Настройки → Секреты и переменные → Actions → Новый секрет репозитория).
+2. Секрет `ANDROID_KEYSTORE_B64` — содержимое файла ключа PKCS12 в Base64 (одной строкой).
+3. Секрет `ANDROID_KEYSTORE_PASSWORD` — пароль ключа. Псевдоним ключа — `netadmindesk`.
+
+Без этих секретов APK собирается для проверки (подписан временным ключом машины CI, артефакт `android-test-build`), но в релиз не попадает, а на ветке main задание помечается ошибкой. Выпуск релиза задание Android не ждёт: если APK собран позже (секреты добавлены и нажато «Re-run failed jobs»), задание `attach-android` само добавит его в уже выпущенный релиз этой версии. Сохраните файл ключа и пароль в надёжном месте: если ключ потерять, следующую версию придётся ставить, удалив старую.
+
+**Проверка на эмуляторе.** Задание «Приложение Android — проверка на эмуляторе» запускает в контейнере тестовый OpenSSH, а в эмуляторе Android 14 — тесты `app/src/androidTest` (подключение, ключ сервера, неверный пароль, AndroidKeyStore, ввод как с экранной клавиатуры) и проверку интерфейса `android/ci/ui_smoke.py`: нажатия через adb, снимки экрана печатаются в журнал строками `NAD-SCREENSHOT имя base64`. Отладочная сборка пишет в журнал (logcat, тег `NAD`) смену состояния подключения и типы событий клавиатуры — без самих набранных символов; выпускаемая сборка этого не делает.
 
 ## CI/CD (GitHub Actions)
 
