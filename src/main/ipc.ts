@@ -544,9 +544,11 @@ export function registerIpc(ctx: IpcContext, bridge: RendererPromptBridge): void
       mkdir: async (id: string, p: string) => sftpMkdir(await sessions.session(id).sftp(), p),
       rename: async (id: string, a: string, b: string) => sftpRename(await sessions.session(id).sftp(), a, b),
       remove: async (id: string, p: string, isDir: boolean) => {
-        await sftpRemove(await sessions.session(id).sftp(), p, isDir);
         const d = sessions.device(id);
-        db.addHistory({ deviceId: d.id, deviceName: d.name, command: `[SFTP] удалён ${p}`, source: 'reference', risk: 'danger', result: 'done', note: '' });
+        const r = await sftpRemove(await sessions.session(id).sftp(), p, isDir, d.username || undefined);
+        const what = r.dirs ? `папка ${p} (файлов: ${r.files}, папок: ${r.dirs})` : p;
+        db.addHistory({ deviceId: d.id, deviceName: d.name, command: `[SFTP] удалён ${what}`, source: 'reference', risk: 'danger', result: 'done', note: '' });
+        return r;
       },
       home: async (id: string) => sftpRealpath(await sessions.session(id).sftp(), '.'),
       startTransfer: (spec: SftpTransferSpec) => {

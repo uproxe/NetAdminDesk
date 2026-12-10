@@ -293,7 +293,7 @@ function waitPrompt(p: AnyPrompt): Promise<unknown> {
 const api: NadApi & { platform: string } = {
   platform: /Mac/.test(navigator.platform) ? 'darwin' : 'linux',
   app: {
-    info: async () => ({ version: '1.6.0-preview', platform: 'preview', arch: 'browser', dataDir: '/demo/NetAdmin Desk', dbPath: '/demo/NetAdmin Desk/netadmin.db', portable: false, electron: '—', node: '—', chrome: navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1] ?? '—', schemaVersion: 1, dbDriver: 'имитация' }),
+    info: async () => ({ version: '1.7.0-preview', platform: 'preview', arch: 'browser', dataDir: '/demo/NetAdmin Desk', dbPath: '/demo/NetAdmin Desk/netadmin.db', portable: false, electron: '—', node: '—', chrome: navigator.userAgent.match(/Chrome\/([\d.]+)/)?.[1] ?? '—', schemaVersion: 1, dbDriver: 'имитация' }),
     openExternal: async () => {},
     showItemInFolder: async () => {},
     openPath: async () => '',
@@ -557,7 +557,7 @@ const api: NadApi & { platform: string } = {
     upload: async () => {},
     mkdir: async () => {},
     rename: async () => {},
-    remove: async () => {},
+    remove: async (_s, _p, isDir) => (isDir ? { files: 12, dirs: 3 } : { files: 1, dirs: 0 }),
     home: async () => '/home/user',
     startTransfer: async (spec) => mockTransfer(spec),
     cancelTransfer: async (id) => {

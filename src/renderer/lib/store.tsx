@@ -256,7 +256,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     const id = toastId++;
     // Такое же уведомление уже на экране — второе не добавляется (повторяющиеся ошибки не заполняют экран)
     setToasts((t) => (t.some((x) => x.text === text && x.kind === kind) ? t : [...t.slice(-4), { id, text, kind }]));
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 7000 : 3500);
+    // Длинное объяснение ошибки висит дольше: его нужно успеть прочитать
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? Math.min(30000, Math.max(7000, text.length * 70)) : 3500);
   }, []);
 
   const refresh = useCallback(async (what: Parameters<AppStore['refresh']>[0] = 'all') => {

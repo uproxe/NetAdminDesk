@@ -334,7 +334,8 @@ export interface NadApi {
     upload(sessionId: string, local: string, remote: string): Promise<void>;
     mkdir(sessionId: string, path: string): Promise<void>;
     rename(sessionId: string, from: string, to: string): Promise<void>;
-    remove(sessionId: string, path: string, isDir: boolean): Promise<void>;
+    /** Удаляет файл, ссылку или папку со всем содержимым; возвращает, сколько удалено. */
+    remove(sessionId: string, path: string, isDir: boolean): Promise<{ files: number; dirs: number }>;
     home(sessionId: string): Promise<string>;
     /** Начать перенос файлов и папок; ход переноса приходит событиями sftp:progress. */
     startTransfer(spec: SftpTransferSpec): Promise<SftpTransferProgress>;

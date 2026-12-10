@@ -95,6 +95,8 @@ jobs:
           DOCKERFILE
           docker run -d --name sshd -p 2222:22 nad-sshd
           for i in $(seq 1 30); do (echo > /dev/tcp/127.0.0.1/2222) 2>/dev/null && break; sleep 1; done
+          # Файл root в /tmp: проверка понятной причины, когда удалить чужой файл не дают
+          docker exec sshd sh -c 'echo root > /tmp/nad-root-owned.txt && ls -ld /tmp /tmp/nad-root-owned.txt'
       - name: Интеграционные тесты SSH
         run: npm run test:ssh
       - name: Журнал sshd

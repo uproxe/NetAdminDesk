@@ -11,7 +11,7 @@ import { freshDb } from '../unit/helpers';
 import { Vault } from '../../src/main/vault';
 import { SessionManager, type PromptBridge } from '../../src/main/ssh/manager';
 import { blankDevice } from '../../src/main/importExport';
-import { TunnelManager, sftpDownload, sftpList, sftpRealpath, sftpRemove, sftpUpload } from '../../src/main/ssh/extras';
+import { TunnelManager, sftpDownload, sftpList, sftpMkdir, sftpRealpath, sftpRemove, sftpUpload } from '../../src/main/ssh/extras';
 import { SftpTransfers } from '../../src/main/ssh/transfer';
 import type { HostKeyPrompt, SftpTransferProgress } from '../../src/shared/types';
 
@@ -111,6 +111,63 @@ test('SFTP: загрузка, список, скачивание, удалени
   await sftpDownload(sftp, `${home}/nad-up.txt`, join(dir, 'down.txt'));
   assert.equal(readFileSync(join(dir, 'down.txt'), 'utf8'), 'привет, sftp\n');
   await sftpRemove(sftp, `${home}/nad-up.txt`, false);
+  mgr.disconnect(info.id);
+});
+
+test('SFTP: удаление папки со всем содержимым и в /tmp; чужой файл в /tmp — понятная причина', { skip }, async () => {
+  const { dev, mgr } = await setup('accept');
+  const info = await mgr.connect(dev.id, { cols: 120, rows: 32 });
+  const sftp = await mgr.session(info.id).sftp();
+  const home = await sftpRealpath(sftp, '.');
+  const dir = mkdtempSync(join(tmpdir(), 'nad-rm-'));
+  const local = join(dir, 'f.py');
+  writeFileSync(local, 'print(42)\n');
+  const symlink = (target: string, path: string) => new Promise<void>((res, rej) => sftp.symlink(target, path, (e) => (e ? rej(e) : res())));
+
+  for (const base of [home, '/tmp']) {
+    const root = `${base}/nad-rm-${Date.now()}`;
+    await sftpMkdir(sftp, root);
+    await sftpMkdir(sftp, `${root}/вложенная`);
+    await sftpMkdir(sftp, `${root}/вложенная/пустая`);
+    await sftpUpload(sftp, local, `${root}/a.py`);
+    await sftpUpload(sftp, local, `${root}/вложенная/run.sh`);
+    // ссылка на файл вне папки: удаляется сама ссылка, а не файл
+    await sftpUpload(sftp, local, `${base}/nad-keep-${Date.now()}.txt`);
+    const keep = (await sftpList(sftp, base)).find((e) => e.name.startsWith('nad-keep-'))!.path;
+    await symlink(keep, `${root}/ссылка`);
+    assert.deepEqual(await sftpRemove(sftp, root, true), { files: 3, dirs: 3 }, base);
+    const after = await sftpList(sftp, base);
+    assert.ok(!after.some((e) => e.path === root), `${root} удалена`);
+    assert.ok(after.some((e) => e.path === keep), 'файл по ссылке не тронут');
+    assert.deepEqual(await sftpRemove(sftp, keep, false), { files: 1, dirs: 0 });
+  }
+
+  // Как было до 1.7.0: rmdir непустой папки — сервер отвечает одним словом «Failure» (код 4)
+  const raw = `/tmp/nad-raw-${Date.now()}`;
+  await sftpMkdir(sftp, raw);
+  await sftpUpload(sftp, local, `${raw}/x.sh`);
+  await assert.rejects(new Promise<void>((res, rej) => sftp.rmdir(raw, (e) => (e ? rej(e) : res()))), (e: Error & { code?: number }) => {
+    assert.equal(e.code, 4);
+    assert.match(e.message, /failure/i);
+    return true;
+  });
+  assert.deepEqual(await sftpRemove(sftp, raw, true), { files: 1, dirs: 1 });
+
+  // /tmp с битом «t» и чужой файл (его создаёт root перед тестами — шаг «Запуск тестового sshd»)
+  const tmp = await sftpList(sftp, '/');
+  assert.equal(tmp.find((e) => e.name === 'tmp')?.mode, 'drwxrwxrwt');
+  if ((await sftpList(sftp, '/tmp')).some((e) => e.name === 'nad-root-owned.txt')) {
+    await assert.rejects(sftpRemove(sftp, '/tmp/nad-root-owned.txt', false, USER), (e: Error & { code?: number }) => {
+      assert.equal(e.code, 3);
+      assert.match(e.message, /бит «t»/);
+      assert.match(e.message, /uid 0/);
+      return true;
+    });
+  } else {
+    assert.fail('нет /tmp/nad-root-owned.txt — его должен создать шаг CI');
+  }
+  // непустая папка через «Failure» больше не падает, а «..» и корень отклоняются
+  await assert.rejects(sftpRemove(sftp, '/tmp/..', true), /нельзя/);
   mgr.disconnect(info.id);
 });
 

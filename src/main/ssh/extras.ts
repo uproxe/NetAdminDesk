@@ -5,15 +5,23 @@ import { mkdirSync, statSync } from 'node:fs';
 import { join, posix } from 'node:path';
 import type { Client, SFTPWrapper } from 'ssh2';
 import type { SftpEntry, TunnelInfo, TunnelSpec } from '../../shared/types';
+import { sftpRemoveTree, type SftpRemoveApi, type SftpRemoveResult } from './sftpRemove';
 
 // ---------- SFTP ----------
 
-function modeString(mode: number): string {
+/** Права как у ls -l, вместе с битами setuid/setgid/sticky (s, S, t, T): у /tmp — drwxrwxrwt. */
+export function modeString(mode: number): string {
   const type = (mode & 0o170000) === 0o040000 ? 'd' : (mode & 0o170000) === 0o120000 ? 'l' : '-';
   const bits = ['r', 'w', 'x'];
-  let s = type;
-  for (let i = 8; i >= 0; i--) s += mode & (1 << i) ? bits[(8 - i) % 3] : '-';
-  return s;
+  const chars: string[] = [];
+  for (let i = 8; i >= 0; i--) chars.push(mode & (1 << i) ? bits[(8 - i) % 3] : '-');
+  const special = (pos: number, bit: number, on: string) => {
+    if (mode & bit) chars[pos] = chars[pos] === 'x' ? on : on.toUpperCase();
+  };
+  special(2, 0o4000, 's');
+  special(5, 0o2000, 's');
+  special(8, 0o1000, 't');
+  return type + chars.join('');
 }
 
 export function sftpList(sftp: SFTPWrapper, path: string): Promise<SftpEntry[]> {
@@ -56,8 +64,12 @@ export function sftpRename(sftp: SFTPWrapper, from: string, to: string): Promise
   return new Promise((resolve, reject) => sftp.rename(from, to, (err) => (err ? reject(err) : resolve())));
 }
 
-export function sftpRemove(sftp: SFTPWrapper, path: string, isDir: boolean): Promise<void> {
-  return new Promise((resolve, reject) => (isDir ? sftp.rmdir(path, (err) => (err ? reject(err) : resolve())) : sftp.unlink(path, (err) => (err ? reject(err) : resolve()))));
+/**
+ * Удаление файла, ссылки или папки со всем содержимым; при отказе — понятная причина (см. sftpRemove.ts).
+ * isDir из списка на экране не нужен: тип уточняется у сервера.
+ */
+export function sftpRemove(sftp: SFTPWrapper, path: string, _isDir?: boolean, user?: string): Promise<SftpRemoveResult> {
+  return sftpRemoveTree(sftp as unknown as SftpRemoveApi, path, user);
 }
 
 function sftpStat(sftp: SFTPWrapper, path: string): Promise<{ isDir: boolean; size: number }> {

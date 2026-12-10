@@ -1017,13 +1017,26 @@ function SftpDialog({ s, onClose }: { s: OpenSession; onClose: () => void }) {
     }
   };
   const remove = async (e: SftpEntry) => {
-    if (!(await app.confirm({ title: 'Удалить?', text: <>Удалить {e.isDir ? 'папку (только пустую)' : 'файл'} <code>{e.path}</code> на сервере {s.deviceName}?</>, okText: 'Удалить', danger: true }))) return;
+    const text = e.isDir ? (
+      <>
+        Удалить папку <code>{e.path}</code> <b>со всем содержимым</b> на сервере {s.deviceName}? Вложенные файлы и папки будут удалены, отменить это нельзя. Ссылки внутри удаляются сами, то, на что они указывают, не трогается.
+      </>
+    ) : (
+      <>
+        Удалить {e.mode.startsWith('l') ? 'ссылку' : 'файл'} <code>{e.path}</code> на сервере {s.deviceName}?
+      </>
+    );
+    if (!(await app.confirm({ title: 'Удалить?', text, okText: 'Удалить', danger: true }))) return;
+    setBusy(true);
     try {
-      await api.sftp.remove(s.id, e.path, e.isDir);
-      await load(path);
+      const r = await api.sftp.remove(s.id, e.path, e.isDir);
+      if (r.dirs) app.toast(`Папка «${e.name}» удалена: файлов ${r.files}, папок ${r.dirs}`, 'ok');
     } catch (err) {
       app.toast(errMsg(err), 'error');
+    } finally {
+      setBusy(false);
     }
+    await load(path);
   };
   const dismiss = (id: string) => {
     void api.sftp.dismissTransfer(id);

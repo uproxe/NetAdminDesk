@@ -26,6 +26,8 @@ declare module 'ssh2' {
     rmdir(p: string, cb: (err?: Error) => void): void;
     unlink(p: string, cb: (err?: Error) => void): void;
     stat(p: string, cb: (err: Error | undefined, st: Attrs) => void): void;
+    symlink(target: string, link: string, cb: (err?: Error) => void): boolean;
+    ext_openssh_statvfs(p: string, cb: (err: Error | undefined, info: { flag: number }) => void): boolean;
   }
   export interface ConnectConfig {
     host?: string; port?: number; username?: string; password?: string; privateKey?: Buffer | string; passphrase?: string;
